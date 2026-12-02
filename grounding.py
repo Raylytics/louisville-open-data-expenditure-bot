@@ -27,6 +27,7 @@ the synonym table is generic English that a city pack extends
 (`grounding.synonyms` in city.yaml).
 """
 
+import json
 import logging
 import re
 
@@ -962,41 +963,109 @@ MAX_LEADS = 8
 LEAD_TERM_MAX_VALUES = 15
 
 
-def thin_name_match(con, sql: str, cfg=None, empty: bool = False) -> bool:
+_NAME_MATCH_FUNCS = {"~~": "like", "~~*": "ilike"}  # LIKE / ILIKE in DuckDB's parse tree
+_COLUMN_WRAPPERS = {"lower", "upper", "trim"}
+
+
+def thin_name_match(con, sql: str, cfg=None) -> bool:
     """True when the SQL looks for something by name (=, IN, LIKE or ILIKE on
-    a text column of the primary payments table) and those names match at
+    a text column of the primary payments table) and those names allow at
     most THIN_PAYMENTS payments: the result, if any, is next to nothing. A
     name the vocabulary block offered counts like a pattern the model wrote
     (payee_canonical = 'KFC YUM CENTER CONC' is 2 payments).
 
     Only payment rows count (roborev 7882): a lookup in salary data or a
     summary table finds one row per person or payee by design, and must never
-    send a person's name to the leads call. Matches add up per column, since
-    ORed patterns and IN-list members on one column are alternatives (one
-    missed spelling empties nothing, roborev 7884). On an empty result each
-    column then counts on its own, so a broad filter ANDed with a name that
-    matched nothing cannot hide it; otherwise every column is added up."""
+    send a person's name to the leads call.
+
+    The WHERE clause is read as DuckDB parses it (json_serialize_sql), so the
+    count follows its AND/OR structure (roborev 7884, 7889): ORed patterns and
+    IN-list members are alternatives and add up, ANDed conditions narrow and
+    the smallest decides. A broad filter ANDed with a name that matched
+    nothing cannot hide it, and one missed spelling among alternatives
+    empties nothing. Conditions on anything but an indexed payments column
+    (a year, an amount, a negation) say nothing about names and are skipped;
+    an OR with such a branch is not a name search at all."""
     primary = (getattr(cfg, "data_quality", None) or {}).get("table", "expenditures")
     if primary not in sql_tables(sql):
         return False
-    counts: dict[str, int] = {}
-    for column, op, literal in sql_literal_filters(sql):
-        indexed = con.execute(
-            f"SELECT COUNT(*) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ?", [primary, column]
-        ).fetchone()[0]
-        if not indexed:
-            continue  # not a column of the payments table the index holds
-        test = "val = ?" if op == "=" else "val ILIKE ?"
+    try:
+        tree = json.loads(con.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])
+    except Exception:
+        return False
+    if tree.get("error"):
+        return False
+    indexed = {
+        r[0] for r in con.execute(f"SELECT DISTINCT col FROM {VALUE_INDEX_TABLE} WHERE tbl = ?", [primary]).fetchall()
+    }
+
+    def matches(column: str, literal: str, like: bool) -> int:
+        test = "val ILIKE ?" if like else "val = ?"
         row = con.execute(
             f"SELECT COALESCE(SUM(n), 0) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
             [primary, column, literal],
         ).fetchone()
-        counts[column] = counts.get(column, 0) + int(row[0] or 0)
-    if not counts:
-        return False
-    if empty:
-        return min(counts.values()) <= THIN_PAYMENTS
-    return sum(counts.values()) <= THIN_PAYMENTS
+        return int(row[0] or 0)
+
+    def column_of(node) -> str | None:
+        if node.get("class") == "FUNCTION" and (node.get("function_name") or "").lower() in _COLUMN_WRAPPERS:
+            kids = node.get("children") or []
+            node = kids[0] if len(kids) == 1 else {}
+        if node.get("class") != "COLUMN_REF":
+            return None
+        col = (node.get("column_names") or [None])[-1]
+        return col if col in indexed else None
+
+    def text_of(node) -> str | None:
+        if node.get("class") != "CONSTANT":
+            return None
+        v = (node.get("value") or {}).get("value")
+        return v if isinstance(v, str) else None
+
+    def count(node) -> int | None:
+        """Payments the name conditions under this node allow; None when it
+        holds no name condition."""
+        kind = node.get("type")
+        kids = node.get("children") or []
+        if kind in ("CONJUNCTION_AND", "CONJUNCTION_OR"):
+            vals = [count(k) for k in kids]
+            if kind == "CONJUNCTION_OR":
+                return None if None in vals else sum(vals)
+            vals = [v for v in vals if v is not None]
+            return min(vals) if vals else None
+        if node.get("class") == "FUNCTION" and node.get("function_name") in _NAME_MATCH_FUNCS and len(kids) == 2:
+            col, lit = column_of(kids[0]), text_of(kids[1])
+            return matches(col, lit, like=True) if col and lit is not None else None
+        if kind == "COMPARE_EQUAL":
+            left, right = node.get("left") or {}, node.get("right") or {}
+            col, lit = column_of(left), text_of(right)
+            if not col:
+                col, lit = column_of(right), text_of(left)
+            return matches(col, lit, like=False) if col and lit is not None else None
+        if kind == "COMPARE_IN" and kids:
+            col, lits = column_of(kids[0]), [text_of(k) for k in kids[1:]]
+            if not col or not lits or None in lits:
+                return None
+            return sum(matches(col, lit, like=False) for lit in lits)
+        return None  # NOT, <>, ranges, numbers: nothing about names
+
+    found = []
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            where = obj.get("where_clause")
+            if isinstance(where, dict) and where:
+                v = count(where)
+                if v is not None:
+                    found.append(v)
+            for v in obj.values():
+                walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+
+    walk(tree.get("statements") or [])
+    return bool(found) and min(found) <= THIN_PAYMENTS
 
 
 def find_leads(con, suggestions: list, cfg=None) -> list:
