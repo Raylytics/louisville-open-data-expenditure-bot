@@ -133,6 +133,8 @@ from analytics_agent import (
     refine_interpretation_stream,
     REFINE_SYSTEM_PROMPT,
     BACKGROUND_SYSTEM_PROMPT,
+    LEADS_SYSTEM_PROMPT,
+    suggest_leads,
     generate_background,
     is_explanatory,
     is_irregularity,
@@ -890,6 +892,7 @@ and interpret results. You work with Louisville Metro government open data.
 
 ## Topic Vocabulary (the words users say vs. the values in the data)
 Users ask in everyday terms that rarely appear verbatim in the data. Filter only on values named in this prompt, or on a broad pattern (ILIKE '%word%') likely to match several real values — a narrow guess at an exact value you have not seen usually matches nothing. Prefer agency_canonical when the topic is a department's remit.
+- A named place, organisation, event or project (a stadium, an arena, a building, a company): match its whole distinctive name (ILIKE '%yum%center%') in the columns that could carry it, or use the values this prompt or the vocabulary block give for it. A value that shares only one word of the name (a surname, a street, another business) is a different thing, so leave it out. When nothing carries the name, keep the whole-name query: its empty result is the answer, and the reader is told the records do not name it.
 - technology / IT / computers / software / cybersecurity: the department is agency_canonical = 'Metro Technology Services'; the categories are named for the thing bought, not the topic (Computer Software, Computer Hardware & Equipment, Computer Software License Owned, Software Maintenance, Enterprise Software Licenses (MELA), Cloud Computing Services). NOT every software category is Computer-prefixed, so match both patterns. Department and category are two OVERLAPPING views: ANDing them collapses to a small intersection and understates the answer ~5x. Use EXACTLY this query shape, substituting the year asked about, and DROPPING both fiscal_year predicates when the question covers all time / all years / a trend: SELECT 'Metro Technology Services department' AS spend_view, ROUND(SUM(extended_amount), 2) AS total_spend FROM expenditures WHERE fiscal_year = {last_complete_year} AND agency_canonical = 'Metro Technology Services' AND is_data_artifact = FALSE UNION ALL SELECT 'Computer, software and cloud purchases (all departments)', ROUND(SUM(extended_amount), 2) FROM expenditures WHERE fiscal_year = {last_complete_year} AND (spend_category LIKE 'Computer%' OR spend_category ILIKE '%Software%' OR spend_category = 'Cloud Computing Services') AND is_data_artifact = FALSE. The two returned figures OVERLAP (a software purchase by that department appears in both), so present them as two separate views and NEVER add them into a combined total. The words "technology" and "cybersecurity" appear in NO spend_category value; filtering on them returns zero rows.
 - police / law enforcement: agency_canonical = 'Louisville Metro Police Department'. fire: 'Louisville Fire'. parks: 'Parks & Recreation'. roads/paving/infrastructure: 'Public Works & Assets'.
 - ARPA / ARP / American Rescue Plan: the fund value is the bare string 'ARP'. COVID relief money more broadly also includes fund = 'CARES Coronavirus Relief Fund (CRF)'. Filtering on fund ILIKE '%American Rescue Plan%' or '%ARPA%' matches nothing and wrongly reports $0 — match fund = 'ARP' (optionally OR fund = 'CARES Coronavirus Relief Fund (CRF)' when the question is about pandemic relief generally), always with AND is_data_artifact = FALSE, across ALL fiscal years unless the question names one.
@@ -959,6 +962,10 @@ This data covers expenditures from FY{first_year}-FY{newest_year}, employee sala
             + interpret_system
             + REFINE_SYSTEM_PROMPT
             + BACKGROUND_SYSTEM_PROMPT
+            + LEADS_SYSTEM_PROMPT
+            + grounding.format_leads(
+                [{"term": "t", "why": "", "column": "c", "value": "v", "dollars": 0.0, "payments": 0}]
+            )
             + json.dumps(CITY_FACTS)
             + CITATION_FORMAT
             + TRUNCATION_NOTE
@@ -1651,6 +1658,20 @@ def _record_interaction(**fields) -> None:
         log.warning("Interaction record dropped (%s: %s)", type(e).__name__, e)
 
 
+def _short_call_attempts() -> list:
+    """Provider order for the short, optional calls (background note, leads):
+    Claude first when it is live, then the paid fallback, then the free
+    primary. Paid before free so an optional call does not spend the free
+    tier's shared daily allowance."""
+    attempts = [(client, get_active_model(MODEL), get_primary_tier())]
+    if paid_client is not None:
+        attempts.insert(0, (paid_client, FALLBACK_MODEL, "paid"))
+    claude_client = claude_provider.get_client()
+    if claude_client is not None and not claude_provider.is_latched() and claude_provider.live_models():
+        attempts.insert(0, (claude_client, claude_provider.live_models()[0], claude_provider.TIER))
+    return attempts
+
+
 @app.post("/api/ask")
 async def ask(request: Request):
     # Per-request tier record: usage is attributed to the provider that served
@@ -2222,6 +2243,53 @@ async def ask(request: Request):
         # threshold); _retrieve_documents already swallows and logs failures.
         yield step("retrieve_docs", "ok", t_docs, file_numbers=[str(h.get("file_no")) for h in doc_hits])
 
+        # Leads: when the names the query searched for match nothing or next to
+        # nothing in the data (grounding.thin_name_match: at most a handful of
+        # payments, whether the result came back empty or thin), look under the
+        # names the money may be filed by instead: the party paid, the program
+        # or financing that paid. A short call suggests such names from general
+        # knowledge; only names that are real values in the data survive
+        # (grounding.find_leads), and the answer presents them as unconfirmed
+        # leads, apart from its own figures. A result that is empty for another
+        # reason (a year the data does not cover) is left alone, and the
+        # headline and chart above were built from the query result and never
+        # see the leads.
+        leads_block = ""
+        vacuous = _is_vacuous(result_df)
+        try:
+            with db_lock:
+                thin = grounding.thin_name_match(con, sql, CONFIG)
+        except Exception as e:
+            log.warning("Thin-result check failed: %s", e)
+            thin = False
+        if thin:
+            yield send("status", {"content": "Looking for records under related names…"})
+            t_leads = time.time()
+            try:
+                suggestions, leads_usage, leads_tier = suggest_leads(
+                    _short_call_attempts(), question, "nothing" if vacuous else result_str
+                )
+                track_usage(
+                    leads_usage.get("prompt_tokens", 0), leads_usage.get("completion_tokens", 0), tier=leads_tier
+                )
+                with db_lock:
+                    leads = grounding.find_leads(con, suggestions, CONFIG)
+                leads_block = grounding.format_leads(leads)
+                yield step(
+                    "explore",
+                    "ok",
+                    t_leads,
+                    model=model_for(leads_tier),
+                    tier=leads_tier,
+                    trigger="empty" if vacuous else "thin",
+                    searched=[x["term"] for x in suggestions],
+                    found=[f"{x['column']} = {x['value']}" for x in leads],
+                )
+            except Exception as e:
+                # Best-effort: no leads is the answer we gave before this step.
+                log.warning("Leads search failed: %s", e)
+                yield step("explore", "failed", t_leads, trigger="empty" if vacuous else "thin", error=type(e).__name__)
+
         _pace()
 
         # Interpret results (streaming)
@@ -2240,6 +2308,15 @@ The SQL query returned no data:
 {sql}{checked}
 
 Explain in plain text (no markdown, no SQL) why this likely returned no results based on what you know about the data structure. Then suggest 1-2 rephrased questions that would likely return results. Keep it under 100 words."""
+            if leads_block:
+                empty_prompt = f"""The user asked: "{question}"
+
+The SQL query returned no data:
+{sql}{checked}
+
+{leads_block}
+
+In plain text (no markdown, no SQL): say first that the records name nothing for the question under its own name, so there is no confirmed figure. Then describe the possible leads as set out above, each with its total and why it might be connected, and say plainly that none of them is confirmed to concern the question. Keep it under 160 words."""
             empty_served = []
             t_empty = time.time()
             try:
@@ -2285,6 +2362,9 @@ Explain in plain text (no markdown, no SQL) why this likely returned no results 
             yield send("done", {})
             return
 
+        # The model sees the leads beside the result; the results event, the
+        # headline and the chart above were built from the result alone.
+        prompt_results = result_str + (f"\n\n{leads_block}" if leads_block else "")
         yield send("log", {"content": "Interpreting results..."})
         yield send("status", {"content": "Summarizing the results…"})
         t_start = time.time()
@@ -2329,7 +2409,7 @@ Explain in plain text (no markdown, no SQL) why this likely returned no results 
                         interpret_system,
                         question,
                         sql,
-                        result_str,
+                        prompt_results,
                         on_retry=on_retry,
                         history=history,
                         fallback_client=a_fb,
@@ -2473,7 +2553,7 @@ Explain in plain text (no markdown, no SQL) why this likely returned no results 
                     r_model,
                     question,
                     sql,
-                    result_str,
+                    prompt_results,
                     draft,
                     on_retry=on_retry,
                     fallback_client=r_fb,
@@ -2545,12 +2625,7 @@ Explain in plain text (no markdown, no SQL) why this likely returned no results 
         if is_explanatory(question) and served_text:
             yield send("status", {"content": "Adding general background…"})
             t_bg = time.time()
-            attempts = [(client, get_active_model(MODEL), get_primary_tier())]
-            if paid_client is not None:
-                attempts.insert(0, (paid_client, FALLBACK_MODEL, "paid"))
-            claude_client = claude_provider.get_client()
-            if claude_client is not None and not claude_provider.is_latched() and claude_provider.live_models():
-                attempts.insert(0, (claude_client, claude_provider.live_models()[0], claude_provider.TIER))
+            attempts = _short_call_attempts()
             try:
                 note, bg_usage, bg_tier = generate_background(attempts, question, "".join(served_text))
                 track_usage(bg_usage.get("prompt_tokens", 0), bg_usage.get("completion_tokens", 0), tier=bg_tier)

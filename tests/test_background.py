@@ -122,6 +122,36 @@ def test_generate_background_gives_up_when_the_budget_is_spent():
         generate_background([(_FakeClient("x"), "m", "paid")], "why?", "a", budget=0.5)
 
 
+def test_lead_terms_parse_from_the_reply_and_junk_is_dropped():
+    from analytics_agent import parse_lead_terms
+
+    reply = (
+        "Here you go:\n```json\n"
+        '[{"term": "Soccer Holdings", "why": "owns the club"}, {"term": "soccer holdings", "why": "dup"},'
+        ' {"term": "TIF", "why": "too short? no, three letters"}, {"term": "ab"}, "bare string",'
+        ' {"term": "  Butchertown   TIF ", "why": " the district "}]\n```'
+    )
+    terms = parse_lead_terms(reply)
+    assert [t["term"] for t in terms] == ["Soccer Holdings", "TIF", "Butchertown TIF"]
+    assert terms[2]["why"] == "the district"
+    assert parse_lead_terms("no list here") == [] and parse_lead_terms("[not json") == []
+    many = "[" + ",".join(f'{{"term": "name {i}"}}' for i in range(20)) + "]"
+    assert len(parse_lead_terms(many)) == 6
+
+
+def test_suggest_leads_is_one_try_per_provider_inside_the_budget():
+    from analytics_agent import suggest_leads
+
+    paid = _FakeClient(RuntimeError("402"))
+    free = _FakeClient('[{"term": "Arena Authority", "why": "owns the arena"}]')
+    terms, usage, tier = suggest_leads([(paid, "m1", "paid"), (free, "m2", "openrouter")], "arena?", "nothing")
+    assert tier == "openrouter" and terms == [{"term": "Arena Authority", "why": "owns the arena"}]
+    for kw in paid.seen + free.seen:
+        assert kw["max_retries"] == 0 and 0 < kw["timeout"] <= 15
+    with pytest.raises(Exception):
+        suggest_leads([(_FakeClient("[]"), "m", "paid")], "q", "f", budget=0.5)
+
+
 # ── Deterministic caveats (2026-09-25 judged runs) ───────────────────────────
 from analytics_agent import IRREGULARITY_NOTE, is_irregularity
 

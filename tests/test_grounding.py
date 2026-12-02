@@ -274,6 +274,24 @@ def test_acronyms_and_capitalized_phrases_are_terms_in_their_own_right():
     assert terms[0] == "yum center" and "center" in terms
 
 
+def test_a_known_phrase_is_found_whatever_its_capitalization():
+    """Visitors type names in lowercase ("Lynn family stadium", 2026-11-01).
+    A phrase the pack knows must still be one term, and its words must not
+    be matched one by one: 'lynn' alone found a caterer and a street name."""
+    cfg = _cfg({"synonyms": {"american rescue plan": ["arp"], "lynn family stadium": ["butchertown tif"]}})
+    assert g.question_terms("how much american rescue plan money went to parks?", cfg) == [
+        "american rescue plan",
+        "park",
+    ]
+    terms = g.question_terms("How much did the city pay for Lynn family stadium?", cfg)
+    assert terms == ["lynn family stadium", "city", "pay"] or terms[0] == "lynn family stadium"
+    assert not {"lynn", "family", "stadium"} & set(terms)
+    # Only whole words: a phrase inside a longer word is not the phrase.
+    assert "american rescue plan" not in g.question_terms("the american rescue planners", cfg)
+    # A phrase the pack does not know is left to the ordinary word terms.
+    assert g.question_terms("what about lynn family stadium", _cfg())[:3] == ["lynn", "family", "stadium"]
+
+
 def test_sql_tables_reads_from_and_join_targets():
     assert g.sql_tables("SELECT 1 FROM summary_grant_funding s JOIN expenditures e ON 1=1") == [
         "summary_grant_funding",
@@ -317,3 +335,44 @@ def test_diagnosis_reports_a_year_the_value_has_no_rows_in(con):
         )
         == []
     )
+
+
+# ── Leads (louisville-open-data-9w5) ─────────────────────────────────────────
+
+
+def test_a_name_that_matches_next_to_nothing_is_thin(con):
+    thin = "SELECT SUM(extended_amount) FROM expenditures WHERE payee_canonical ILIKE '%elgin%'"
+    assert g.thin_name_match(con, thin, _cfg())  # 1 payment
+    assert g.thin_name_match(con, thin.replace("ILIKE '%elgin%'", "= 'ELGIN SWEEPER'"), _cfg())
+    nothing = "SELECT SUM(extended_amount) FROM expenditures WHERE payee_canonical ILIKE '%zzqx%'"
+    assert g.thin_name_match(con, nothing, _cfg())
+    broad = "SELECT SUM(extended_amount) FROM expenditures WHERE agency_canonical = 'Louisville Fire'"
+    assert not g.thin_name_match(con, broad, _cfg())  # 4 payments
+    assert not g.thin_name_match(con, "SELECT SUM(extended_amount) FROM expenditures WHERE fiscal_year = 2024", _cfg())
+
+
+def test_leads_are_real_values_only_largest_first(con):
+    sugg = [
+        {"term": "Elgin", "why": "maker of the sweepers"},
+        {"term": "No Such Payee", "why": "invented"},
+        {"term": "Seagrave", "why": "fire trucks"},
+        {"term": "Elgin", "why": "duplicate"},
+    ]
+    leads = g.find_leads(con, sugg, _cfg())
+    assert [x["value"] for x in leads] == ["SEAGRAVE FIRE APPARATUS LLC", "ELGIN SWEEPER"]
+    seagrave = leads[0]
+    assert seagrave["column"] == "payee_canonical" and seagrave["dollars"] == 1200000.0 and seagrave["payments"] == 1
+    assert g.find_leads(con, [], _cfg()) == [] and g.find_leads(con, [{"term": "ab"}], _cfg()) == []
+
+
+def test_a_common_word_is_not_a_lead(con, monkeypatch):
+    monkeypatch.setattr(g, "LEAD_TERM_MAX_VALUES", 1)
+    assert g.find_leads(con, [{"term": "Automotive", "why": "x"}], _cfg()) == []
+
+
+def test_the_leads_block_marks_every_lead_unconfirmed(con):
+    block = g.format_leads(g.find_leads(con, [{"term": "Seagrave", "why": "fire trucks"}], _cfg()))
+    assert block.startswith("Possible leads (NOT part of the query result)")
+    assert "payee_canonical = 'SEAGRAVE FIRE APPARATUS LLC': $1,200,000.00 across 1 payment (" in block
+    assert "unconfirmed" in block and "never added to it" in block
+    assert g.format_leads([]) == ""
