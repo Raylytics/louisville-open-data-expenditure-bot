@@ -2258,7 +2258,7 @@ async def ask(request: Request):
         vacuous = _is_vacuous(result_df)
         try:
             with db_lock:
-                thin = grounding.thin_name_match(con, sql, CONFIG, empty=vacuous)
+                thin = grounding.thin_name_match(con, sql, CONFIG)
         except Exception as e:
             log.warning("Thin-result check failed: %s", e)
             thin = False

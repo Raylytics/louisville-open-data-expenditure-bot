@@ -384,7 +384,7 @@ def test_only_payment_rows_count_toward_thin(con):
     next to nothing, and must never send a person's name to the leads call."""
     assert not g.thin_name_match(con, "SELECT YTD_Total FROM salary_data WHERE jobTitle = 'Mayor'", _cfg())
     assert not g.thin_name_match(
-        con, "SELECT YTD_Total FROM salary_data WHERE Employee_Name ILIKE '%greenberg%'", _cfg(), empty=True
+        con, "SELECT YTD_Total FROM salary_data WHERE Employee_Name ILIKE '%greenberg%'", _cfg()
     )
 
 
@@ -396,9 +396,9 @@ def test_a_name_that_matched_nothing_is_not_hidden_by_a_broad_filter(con):
         "SELECT SUM(extended_amount) FROM expenditures "
         "WHERE agency_canonical = 'Louisville Fire' AND payee_canonical ILIKE '%zzqx%'"
     )
-    assert g.thin_name_match(con, both, _cfg(), empty=True)
+    assert g.thin_name_match(con, both, _cfg())
     year = "SELECT SUM(extended_amount) FROM expenditures WHERE agency_canonical = 'Louisville Fire' AND fiscal_year = 2031"
-    assert not g.thin_name_match(con, year, _cfg(), empty=True)
+    assert not g.thin_name_match(con, year, _cfg())
 
 
 def test_one_missed_spelling_among_ored_variants_is_not_a_thin_search(con):
@@ -414,5 +414,37 @@ def test_one_missed_spelling_among_ored_variants_is_not_a_thin_search(con):
         "SELECT SUM(extended_amount) FROM expenditures "
         "WHERE agency_canonical IN ('Louisville Fire', 'NO SUCH AGENCY') AND fiscal_year = 2031"
     )
-    assert not g.thin_name_match(con, ored, _cfg(), empty=True)
-    assert not g.thin_name_match(con, listed, _cfg(), empty=True)
+    assert not g.thin_name_match(con, ored, _cfg())
+    assert not g.thin_name_match(con, listed, _cfg())
+
+
+def test_anded_patterns_on_one_column_do_not_hide_a_name_that_matched_nothing(con):
+    """roborev 7889: two patterns ANDed on one column narrow the search, so
+    one that matched nothing empties it; adding them up as alternatives hid
+    the miss behind the broad one."""
+    anded = (
+        "SELECT SUM(extended_amount) FROM expenditures "
+        "WHERE payee_canonical ILIKE '%zzqx%' AND payee_canonical ILIKE '%e%'"
+    )
+    assert g.thin_name_match(con, anded, _cfg())
+
+
+def test_an_or_across_columns_is_one_set_of_alternatives(con):
+    """roborev 7889: a name looked for under two columns at once is found if
+    either holds it. Here it is a real agency, and a year emptied the result."""
+    across = (
+        "SELECT SUM(extended_amount) FROM expenditures WHERE "
+        "(agency_canonical ILIKE '%fire%' OR spend_category ILIKE '%zzqx%') AND fiscal_year = 2031"
+    )
+    assert not g.thin_name_match(con, across, _cfg())
+
+
+def test_a_case_folded_column_matches_whatever_the_casing(con):
+    """roborev 7896: LOWER(col) = 'louisville fire' finds the agency's four
+    payments, so it is not a name that matched nothing."""
+    folded = "SELECT SUM(extended_amount) FROM expenditures WHERE LOWER(agency_canonical) = 'louisville fire'"
+    assert not g.thin_name_match(con, folded, _cfg())
+    listed = "SELECT SUM(extended_amount) FROM expenditures WHERE UPPER(agency_canonical) IN ('LOUISVILLE FIRE')"
+    assert not g.thin_name_match(con, listed, _cfg())
+    missing = "SELECT SUM(extended_amount) FROM expenditures WHERE LOWER(payee_canonical) = 'zzqx'"
+    assert g.thin_name_match(con, missing, _cfg())
