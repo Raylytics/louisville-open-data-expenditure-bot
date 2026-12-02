@@ -9,7 +9,7 @@
 #   ./infra/cdk/cutover.sh deploy     deploy the stack with the hostname + certificate attached
 #   ./infra/cdk/cutover.sh pretest    hit the hostname ON CloudFront (--resolve) before DNS moves: the rollback-safe rehearsal
 #   ./infra/cdk/cutover.sh verify     after DNS moves: the mandatory end-to-end check through the real hostname
-#   ./infra/cdk/cutover.sh rollback   print the rollback steps (DNS back + start the container)
+#   ./infra/cdk/cutover.sh rollback   print how to undo a deploy (the Air container is gone since 2026-12-02)
 #
 # Runs as --profile lou. The certificate is free; nothing here adds cost.
 set -euo pipefail
@@ -143,12 +143,17 @@ case "$STEP" in
     ;;
   rollback)
     cat <<MSG
-ROLLBACK (DNS is the switch; nothing in AWS needs to change):
-  1. Cloudflare: point $DOMAIN back at the cloudflared tunnel CNAME (proxied, as before).
-  2. On the Air (mac-shell): docker start louisville-bot   (kept stopped-but-present after cutover)
-  3. Verify: curl -sf https://$DOMAIN/api/health ; the SSE probe as in 'verify'.
-  4. Heartbeat LaunchAgent: restore CONTAINER=louisville-bot if it was emptied.
-The louisville-data / louisville-state / louisville-logs volumes are untouched until decommission.
+ROLLBACK
+The Air container was decommissioned on 2026-12-02 (containers, volumes and
+images removed), so DNS is no longer a switch: there is nothing behind the
+tunnel to point $DOMAIN back at.
+  To undo a bad deploy: check out the last good commit, then
+    ./infra/preview.sh ; ./infra/preview.sh ok ; ./infra/cdk/deploy.sh
+  (LOU_ALLOW_OLDER_DATA=1 if that commit's data is older than production's).
+  To bring the self-hosted container back from nothing: CLAUDE.md,
+  "Self-hosted Docker (retired 2026-12-02)", then point $DOMAIN at the
+  cloudflared tunnel CNAME and set CONTAINER=louisville-bot in the heartbeat
+  LaunchAgent.
 MSG
     ;;
   *) echo "usage: $0 cert|caa-check|wait|deploy|pretest|verify|rollback"; exit 2 ;;

@@ -67,8 +67,10 @@ bd close <id>         # Complete work
 >
 > **Since 2026-09-23 production IS the AWS deployment** (LouStack: CloudFront →
 > OAC → Lambda `lou-bot`, also reachable at `https://daiothak3jrp6.cloudfront.net/`).
-> The Air's `louisville-bot` container behind the cloudflared tunnel is the
-> rollback path only.
+> The Air's `louisville-bot` container was **decommissioned 2026-12-02**
+> (containers, volumes and images removed): there is no second host to roll
+> back to. Rolling back means deploying an earlier commit through the publish
+> process.
 
 ### Production path (how the URL maps to the app) — since the 2026-09-23 cutover
 
@@ -82,10 +84,12 @@ https://louisville.raylytics.io
 
 So **LouStack (`infra/cdk`) is production**; shipping a change is the publish
 process below (preview → `./infra/cdk/deploy.sh`). The Air container
-`louisville-bot` behind the cloudflared tunnel is the **rollback path**
-(`./infra/cdk/cutover.sh rollback`), kept stopped-but-present until
-decommission; the "Deployment (self-hosted Docker on the Air)" section
-describes it.
+`louisville-bot` that used to sit behind the cloudflared tunnel was the
+rollback path until it was decommissioned on 2026-12-02
+(`louisville-open-data-lla`). To undo a bad deploy, check out the last good
+commit and run the publish process again (`LOU_ALLOW_OLDER_DATA=1` if its
+data is older). The "Self-hosted Docker" section is kept as the recipe for
+standing the container up again from nothing; no part of it runs today.
 
 ## Publishing to production (AWS) — the process
 
@@ -193,7 +197,16 @@ Hub 429'd the anonymous pull from CodeBuild, build #4). Re-run by hand:
 (Tier 2; the agent harness blocks it as a prod deploy, so the human runs it)
 and read `/lou/build` for the timings.
 
-## Deployment (self-hosted Docker on the Air — pre-cutover / rollback path)
+## Self-hosted Docker (retired 2026-12-02 — reference only)
+
+> **Nothing in this section is running.** The `louisville-bot` and
+> `louisville-bot-prev` containers, the `louisville-data` / `louisville-state` /
+> `louisville-logs` volumes and the `louisville-bot` images were removed from
+> the Air on 2026-12-02. The steps below are the recipe that last worked there;
+> following them again starts from an empty host (create the volumes, pull the
+> CSVs into `louisville-data` with `refresh_data.py`, mint a new `ADMIN_TOKEN`)
+> and also needs the hostname's DNS moved back to the cloudflared tunnel. What
+> does still run on the Air is the uptime heartbeat (see "Uptime alerting").
 
 This is a **self-hosted FastAPI app**, NOT a static site. Pushing to GitHub does **not** deploy it (no CI/CD); the running code is baked into the Docker image, so a change is live only after the image is rebuilt and the container recreated.
 
@@ -575,7 +588,7 @@ filesystem (`read_csv` of an arbitrary path and `COPY TO` are both blocked —
 | `OPENROUTER_API_KEY` | `analytics_agent.py`, OpenRouter primary provider | gitignored `.env`, literal value (migrate); prod SSM `/lou/prod/OPENROUTER_API_KEY` | `lou-openrouter` (to create) |
 | `CEREBRAS_PAID_API_KEY` | `analytics_agent.py`, Cerebras pay-as-you-go fallback | gitignored `.env`, literal value (migrate); prod SSM `/lou/prod/CEREBRAS_PAID_API_KEY` | `lou-cerebras` (to create) |
 | `CEREBRAS_API_KEY` | retired always-free Cerebras tier; normally empty | gitignored `.env` (legacy line; drop it when migrating) | `lou-cerebras` (same item) |
-| `ADMIN_TOKEN` | gates `/api/cache`: `warm_cache.py`, `refresh_data.py`, `LOU_WARM=1 ./infra/cdk/deploy.sh` | prod SSM `/lou/prod/ADMIN_TOKEN`; Air rollback container env (not in local `.env`) | `lou-admin-token` (to create) |
+| `ADMIN_TOKEN` | gates `/api/cache`: `warm_cache.py`, `refresh_data.py`, `LOU_WARM=1 ./infra/cdk/deploy.sh` | prod SSM `/lou/prod/ADMIN_TOKEN` (not in local `.env`) | `lou-admin-token` (to create) |
 | AWS `lou` profile | `aws --profile lou` / `lou-deploy` role (MFA) for every Tier 1-2 call and `deploy.sh` | `~/.aws/credentials` on the workstation | `lou-aws-deploy` (to create; access key + MFA seed) |
 | `GEMINI_API_KEY` | `analytics_agent.py` standalone CLI path only (`--api-key`); not used by the app | not provisioned in `.env` | `Gemini API Key` (vault `Personal`, existing) |
 | `NEO4J_PASSWORD` | `graph/load_graph.py`, `refresh_data.py` (local Neo4j graph tooling) | code default for a local dev instance; no `.env` line | `lou-neo4j` (to create if a non-default instance is ever used) |
