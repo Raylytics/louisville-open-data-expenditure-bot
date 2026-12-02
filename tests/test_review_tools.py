@@ -546,3 +546,14 @@ def test_the_case_carries_the_period_context(monkeypatch):
     case = judge.render_case(judge.digest(rec))
     assert f"The answer was given on {rec['day']}" in case
     assert "Period context:" in case and "only those are" in judge.build_system()
+
+
+def test_retrieved_legislation_is_shown_to_the_judge():
+    """The bot may cite what retrieval found; without the list, every
+    citation looked unsupported to the judge."""
+    evs = _events()
+    evs.insert(-1, {"type": "sources", "items": [{"file_no": "R-083-21", "title": "ARP priorities", "url": "u"}]})
+    case = judge.render_case(judge.digest(_rec(events=evs)))
+    block = case.split("<retrieved_documents>")[1].split("</retrieved_documents>")[0]
+    assert "R-083-21: ARP priorities" in block
+    assert "<retrieved_documents>" in judge.build_system()
