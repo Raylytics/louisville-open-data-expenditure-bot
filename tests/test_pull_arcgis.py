@@ -17,6 +17,9 @@ def _no_throttle(monkeypatch):
     """The pagination tests fetch dozens of fake pages; the real token bucket
     (100/min) would make them sleep. The limiter has its own tests below."""
     monkeypatch.setattr(pull_arcgis, "DEFAULT_PAGES_PER_MINUTE", 0)
+    # These fakes model the plain query endpoint only; the large-page path
+    # (resultType=standard) reads layer metadata first and has its own tests.
+    monkeypatch.setattr(pull_arcgis, "DEFAULT_RESULT_TYPE", "none")
 
 
 def _make_capped_server(total, server_cap):
@@ -300,3 +303,165 @@ def test_pull_records_passes_through_the_limiter(monkeypatch):
     records = pull_arcgis.pull_records("http://x/FeatureServer/0", batch_size=1000, workers=2)
     assert len(records) == total
     assert len(acquired) >= 3, "every page request must take a token"
+
+
+# --- resultType=standard: the large page (louisville-open-data-rm4) ---------
+
+
+def _make_layer(total, plain_cap=1000, standard_cap=32000, offers_standard=True):
+    """A fake hosted layer: metadata at the layer URL, rows at /query. A query
+    carrying resultType=standard is served up to standard_cap rows, a plain one
+    up to plain_cap. Every request is recorded."""
+    calls = []
+
+    def fake_fetch_json(url, params, retries=3):
+        calls.append((url, dict(params)))
+        if not url.endswith("/query"):
+            meta = {"maxRecordCount": plain_cap}
+            if offers_standard:
+                meta["standardMaxRecordCount"] = standard_cap
+                meta["advancedQueryCapabilities"] = {"supportsQueryWithResultType": True}
+            return meta
+        if params.get("returnCountOnly"):
+            return {"count": total}
+        cap = standard_cap if params.get("resultType") == "standard" and offers_standard else plain_cap
+        offset = params["resultOffset"]
+        take = max(0, min(params["resultRecordCount"], cap, total - offset))
+        feats = [{"attributes": {"id": i}} for i in range(offset, offset + take)]
+        return {"features": feats, "exceededTransferLimit": (offset + take) < total}
+
+    return fake_fetch_json, calls
+
+
+def _page_calls(calls):
+    return [p for u, p in calls if u.endswith("/query") and "resultOffset" in p]
+
+
+def test_auto_uses_the_standard_page_when_the_layer_offers_it(monkeypatch):
+    total = 173_733  # FY2024's row count: 6 requests instead of 174
+    fake, calls = _make_layer(total)
+    monkeypatch.setattr(pull_arcgis, "fetch_json", fake)
+
+    records = pull_arcgis.pull_records("http://x/FeatureServer/0", result_type="auto")
+
+    assert [r["id"] for r in records] == list(range(total)), "rows lost, duplicated or out of order"
+    pages = _page_calls(calls)
+    assert all(p["resultType"] == "standard" and p["resultRecordCount"] == 32000 for p in pages)
+    assert len(pages) == 6, f"expected ceil(173733/32000) requests, made {len(pages)}"
+
+
+def test_standard_and_plain_paths_return_identical_records(monkeypatch):
+    total = 70_500
+    fake, _ = _make_layer(total)
+    monkeypatch.setattr(pull_arcgis, "fetch_json", fake)
+    big = pull_arcgis.pull_records("http://x/FeatureServer/0", result_type="auto")
+    plain = pull_arcgis.pull_records("http://x/FeatureServer/0", result_type="none")
+    assert big == plain
+
+
+def test_auto_falls_back_to_plain_pages_when_not_offered(monkeypatch):
+    total = 2500
+    fake, calls = _make_layer(total, offers_standard=False)
+    monkeypatch.setattr(pull_arcgis, "fetch_json", fake)
+
+    records = pull_arcgis.pull_records("http://x/FeatureServer/0", result_type="auto")
+
+    assert [r["id"] for r in records] == list(range(total))
+    pages = _page_calls(calls)
+    assert all("resultType" not in p and p["resultRecordCount"] == 1000 for p in pages)
+
+
+def test_auto_falls_back_to_plain_pages_when_metadata_fails(monkeypatch):
+    total = 2500
+    fake, calls = _make_layer(total)
+
+    def flaky(url, params, retries=3):
+        if not url.endswith("/query"):
+            raise pull_arcgis.requests.ConnectionError("metadata endpoint down")
+        return fake(url, params, retries)
+
+    monkeypatch.setattr(pull_arcgis, "fetch_json", flaky)
+    records = pull_arcgis.pull_records("http://x/FeatureServer/0", result_type="auto")
+    assert [r["id"] for r in records] == list(range(total))
+    assert all("resultType" not in p for p in _page_calls(calls))
+
+
+def test_result_type_none_never_reads_metadata(monkeypatch):
+    fake, calls = _make_layer(1500)
+    monkeypatch.setattr(pull_arcgis, "fetch_json", fake)
+    pull_arcgis.pull_records("http://x/FeatureServer/0", result_type="none")
+    assert all(u.endswith("/query") for u, _ in calls)
+
+
+def test_standard_page_capped_lower_than_advertised_still_pulls_everything(monkeypatch):
+    """capital_projects advertises 16000; a layer may also serve less than it
+    advertises. The loop advances on rows returned, so nothing is skipped."""
+    total = 50_000
+    fake, calls = _make_layer(total, standard_cap=16000)
+    # Metadata claims 32000 while the server serves 16000.
+    real = fake
+
+    def lying(url, params, retries=3):
+        out = real(url, params, retries)
+        if not url.endswith("/query"):
+            out["standardMaxRecordCount"] = 32000
+        return out
+
+    monkeypatch.setattr(pull_arcgis, "fetch_json", lying)
+    records = pull_arcgis.pull_records("http://x/FeatureServer/0", result_type="auto")
+    assert [r["id"] for r in records] == list(range(total))
+
+
+def test_explicit_batch_size_overrides_the_standard_page(monkeypatch):
+    fake, calls = _make_layer(9000)
+    monkeypatch.setattr(pull_arcgis, "fetch_json", fake)
+    records = pull_arcgis.pull_records("http://x/FeatureServer/0", batch_size=4000, result_type="auto")
+    assert len(records) == 9000
+    assert {p["resultRecordCount"] for p in _page_calls(calls)} == {4000}
+
+
+def test_window_is_no_wider_than_the_rows_left(monkeypatch):
+    """6 workers on a 3-page layer used to fire 6 requests after the first
+    page, 4 of them past the end. With 1-6 page layers that doubled the
+    request count."""
+    total = 2500
+    fake, calls = _make_layer(total, offers_standard=False)
+    monkeypatch.setattr(pull_arcgis, "fetch_json", fake)
+    pull_arcgis.pull_records("http://x/FeatureServer/0", workers=6, result_type="none")
+    offsets = sorted(p["resultOffset"] for p in _page_calls(calls))
+    assert offsets == [0, 1000, 2000]
+
+
+def test_a_source_that_grew_past_the_count_is_still_pulled_whole(monkeypatch):
+    """The pre-count is a snapshot. The window estimate must not end the pull:
+    exceededTransferLimit does. (Growth beyond one page past the count still
+    trips the duplicate guard, as before.)"""
+    real_total = 2400
+    fake, _ = _make_layer(real_total, offers_standard=False)
+
+    def stale_count(url, params, retries=3):
+        if params.get("returnCountOnly"):
+            return {"count": 2000}
+        return fake(url, params, retries)
+
+    monkeypatch.setattr(pull_arcgis, "fetch_json", stale_count)
+    records = pull_arcgis.pull_records("http://x/FeatureServer/0", workers=4, result_type="none")
+    assert [r["id"] for r in records] == list(range(real_total))
+
+
+def test_layer_paging_rejects_an_unknown_result_type():
+    with pytest.raises(ValueError):
+        pull_arcgis.layer_paging("http://x/FeatureServer/0", "tile")
+
+
+def test_result_type_flag_defaults_from_env(monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("ARCGIS_RESULT_TYPE", "none")
+    mod = importlib.reload(pull_arcgis)
+    try:
+        assert mod.DEFAULT_RESULT_TYPE == "none"
+    finally:
+        monkeypatch.delenv("ARCGIS_RESULT_TYPE")
+        importlib.reload(pull_arcgis)
+    assert pull_arcgis.DEFAULT_RESULT_TYPE == "auto"

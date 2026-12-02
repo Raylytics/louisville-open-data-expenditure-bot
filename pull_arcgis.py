@@ -26,6 +26,7 @@ Usage:
 
 import argparse
 import json
+import math
 import os
 import re
 import threading
@@ -37,9 +38,25 @@ import pandas as pd
 import requests
 
 DEFAULT_BATCH_SIZE = 1000
-# Pages fetched concurrently within one layer. The hosted layers cap a page at
-# maxRecordCount=1000 (so a bigger batch_size buys nothing) and the pull is
-# ~2,300 pages across the 25 Louisville layers. Sequential, that is fine on a
+# Page size. A hosted layer answers a plain query with at most maxRecordCount
+# rows (1000 on the Louisville layers), but one that advertises
+# advancedQueryCapabilities.supportsQueryWithResultType serves
+# standardMaxRecordCount rows (32000 there; 16000 on capital_projects) when
+# the query carries resultType=standard. That turns the 25-layer pull from
+# ~2,430 requests into ~90 (louisville-open-data-rm4, measured 2026-12-02:
+# FY2024's 173,733 rows in 6 requests / 8 s instead of 174 pages / ~1.7 min at
+# the throttle below). "auto" asks the layer and uses the big page when it is
+# offered; "none" is the plain 1000-row path, kept as the escape hatch
+# (ARCGIS_RESULT_TYPE=none) and for layers that do not offer it.
+DEFAULT_RESULT_TYPE = (os.environ.get("ARCGIS_RESULT_TYPE", "auto") or "auto").lower()
+RESULT_TYPES = ("auto", "standard", "none")
+# Rows asked for when "standard" is forced on a layer that does not say what
+# it serves (ArcGIS Online's usual standardMaxRecordCount). A layer with a
+# lower cap answers with a short page, which the pull loop handles.
+STANDARD_PAGE_GUESS = 32000
+# Pages fetched concurrently within one layer. On the plain path the hosted
+# layers cap a page at maxRecordCount=1000 and the pull is ~2,300 pages
+# across the 25 Louisville layers. Sequential, that is fine on a
 # normal day (0.2 s/page, ~9 min) but on 2026-10-01 the source served pages
 # at ~1.5 s each and the sequential pull alone (~60 min) blew the monthly
 # lou-refresh build's 45-minute cap (louisville-open-data-rm4). Offsets are
@@ -180,13 +197,49 @@ def get_record_count(base_url: str, where: str = "1=1") -> int:
     return data["count"]
 
 
+def layer_paging(base_url: str, result_type: str | None = None) -> tuple[str | None, int]:
+    """How to page this layer: (resultType to send or None, rows per request).
+
+    "auto" reads the layer's metadata and returns ("standard",
+    standardMaxRecordCount) when the layer offers the large page (see
+    DEFAULT_RESULT_TYPE). Anything else — "none", a layer that does not
+    advertise it, metadata that cannot be read — is the plain path:
+    (None, DEFAULT_BATCH_SIZE). "standard" sends the parameter without asking;
+    a layer that ignores it just serves its own cap, which the pull loop
+    already handles by advancing on the rows actually returned.
+    """
+    mode = (DEFAULT_RESULT_TYPE if result_type is None else result_type or "none").lower()
+    if mode not in RESULT_TYPES:
+        raise ValueError(f"result type must be one of {RESULT_TYPES}, got {mode!r}")
+    if mode == "none":
+        return None, DEFAULT_BATCH_SIZE
+    try:
+        meta = get_metadata(base_url)
+    except (requests.RequestException, json.JSONDecodeError, RuntimeError) as e:
+        if mode == "standard":
+            return "standard", STANDARD_PAGE_GUESS
+        print(f"  Layer metadata unavailable ({e}); using the plain {DEFAULT_BATCH_SIZE}-row page")
+        return None, DEFAULT_BATCH_SIZE
+    offered = bool((meta.get("advancedQueryCapabilities") or {}).get("supportsQueryWithResultType"))
+    try:
+        standard_max = int(meta.get("standardMaxRecordCount") or 0)
+    except (TypeError, ValueError):
+        standard_max = 0
+    if offered and standard_max > DEFAULT_BATCH_SIZE:
+        return "standard", standard_max
+    if mode == "standard":
+        return "standard", STANDARD_PAGE_GUESS
+    return None, DEFAULT_BATCH_SIZE
+
+
 def pull_records(
     base_url: str,
     where: str = "1=1",
     out_fields: str = "*",
-    batch_size: int = DEFAULT_BATCH_SIZE,
+    batch_size: int | None = None,
     workers: int | None = None,
     pages_per_minute: float | None = None,
+    result_type: str | None = None,
 ) -> list[dict]:
     """Paginate through all records and return as a list of attribute dicts.
 
@@ -195,6 +248,9 @@ def pull_records(
     and every guard below reads the same way it did when the loop was serial.
     Throughput is capped at `pages_per_minute` (DEFAULT_PAGES_PER_MINUTE) to
     stay under the ArcGIS Online request-unit quota.
+
+    `result_type` picks the page size (see DEFAULT_RESULT_TYPE); an explicit
+    `batch_size` overrides the size it would have chosen.
     """
     workers = max(1, int(workers or DEFAULT_WORKERS))
     limiter = RateLimiter(DEFAULT_PAGES_PER_MINUTE if pages_per_minute is None else pages_per_minute)
@@ -204,21 +260,26 @@ def pull_records(
     if total == 0:
         return []
 
+    sent_result_type, auto_batch = layer_paging(base_url, result_type)
+    batch_size = int(batch_size or auto_batch)
+    if sent_result_type:
+        print(f"Paging: resultType={sent_result_type}, {batch_size:,} rows per request")
+
     query_url = f"{base_url}/query"
 
     def fetch_page(offset: int) -> dict:
         limiter.acquire()
-        return fetch_json(
-            query_url,
-            {
-                "where": where,
-                "outFields": out_fields,
-                "outSR": "4326",
-                "f": "json",
-                "resultOffset": offset,
-                "resultRecordCount": batch_size,
-            },
-        )
+        params = {
+            "where": where,
+            "outFields": out_fields,
+            "outSR": "4326",
+            "f": "json",
+            "resultOffset": offset,
+            "resultRecordCount": batch_size,
+        }
+        if sent_result_type:
+            params["resultType"] = sent_result_type
+        return fetch_json(query_url, params)
 
     all_records = []
     offset = 0
@@ -279,7 +340,12 @@ def pull_records(
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while not done:
-            offsets = [offset + i * page_size for i in range(workers)]
+            # No wider than the rows the pre-count says are left: with 32,000-row
+            # pages a layer is 1-6 requests, and a full window past the end
+            # would spend as many empty requests as real ones. The count is a
+            # snapshot, so `more` (not this estimate) still decides when to stop.
+            width = min(workers, max(1, math.ceil((total - offset) / page_size)))
+            offsets = [offset + i * page_size for i in range(width)]
             pages = list(pool.map(fetch_page, offsets)) if workers > 1 else [fetch_page(offsets[0])]
             for i, data in enumerate(pages):
                 expected_offset = offsets[i]
@@ -397,8 +463,20 @@ def main():
     parser.add_argument(
         "--batch-size",
         type=int,
-        default=DEFAULT_BATCH_SIZE,
-        help=f"Records per request (default: {DEFAULT_BATCH_SIZE})",
+        default=None,
+        help=(
+            "Records per request (default: the layer's standardMaxRecordCount when it "
+            f"offers resultType=standard, otherwise {DEFAULT_BATCH_SIZE})"
+        ),
+    )
+    parser.add_argument(
+        "--result-type",
+        choices=RESULT_TYPES,
+        default=DEFAULT_RESULT_TYPE if DEFAULT_RESULT_TYPE in RESULT_TYPES else "auto",
+        help=(
+            "auto: use the layer's large page (resultType=standard) when it advertises one; "
+            f"none: plain {DEFAULT_BATCH_SIZE}-row pages (default: auto, env ARCGIS_RESULT_TYPE)"
+        ),
     )
     parser.add_argument(
         "--workers",
@@ -447,7 +525,15 @@ def main():
         print()
 
     if not args.no_data:
-        records = pull_records(base_url, args.where, args.fields, args.batch_size, args.workers, args.pages_per_minute)
+        records = pull_records(
+            base_url,
+            args.where,
+            args.fields,
+            args.batch_size,
+            args.workers,
+            args.pages_per_minute,
+            args.result_type,
+        )
         if records:
             save_data(records, args.output_dir, name, args.format)
 
