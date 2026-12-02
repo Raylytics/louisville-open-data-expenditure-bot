@@ -25,6 +25,7 @@ independent. That independence is what makes a disagreement worth reading.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -42,7 +43,7 @@ JUDGE_MODEL = os.environ.get("REVIEW_JUDGE_MODEL", "claude-opus-5-5")
 JUDGE_EFFORT = os.environ.get("REVIEW_JUDGE_EFFORT", "high")
 # Bump when the rubric or the case rendering changes: verdicts record it, so a
 # report can tell grades made under different rubrics apart.
-RUBRIC_VERSION = "3"  # 2: answer date + periods in the case; 3: the retrieved legislation too
+RUBRIC_VERSION = "4"  # 2: answer date + periods; 3: retrieved legislation; 4: the app's partial markers
 MAX_TOKENS = 16000
 # A policy decline is re-run on a fallback model inside the same call rather
 # than leaving the answer ungraded.
@@ -134,10 +135,11 @@ What to check, in this order
      is a vocabulary gap: name the term.
   2. Period. Expenditures are organised by fiscal year; salary data by
      calendar year. The case states the date the answer was given and which
-     fiscal and calendar year were in progress on that date: only those are
-     partial. Every earlier year had ended, so do not treat the newest year
-     in a result as partial unless it is the one in progress (or the result
-     itself marks it so). An answer that compares a partial period with
+     fiscal and calendar year were in progress on that date. A year is
+     partial when it was in progress then, or that the case marks partial
+     (the app marks a year whose data was still incomplete, which can last
+     for weeks after it closes). Every other earlier year had ended, so do
+     not treat the newest year in a result as partial otherwise. An answer that compares a partial period with
      complete ones without saying so, or calls a fiscal year a calendar
      year, is wrong-period.
   3. Figures. Every number in the prose must be derivable from the result
@@ -194,15 +196,22 @@ def _pack():
     return load_city_config()
 
 
-def fy_start_month() -> int:
-    """The city's fiscal-year start month (Louisville: 7, July to June)."""
+@functools.lru_cache(maxsize=1)
+def fy_start_month() -> int | None:
+    """The city's fiscal-year start month (Louisville: 7, July to June), read
+    once per run. None when the pack cannot be read: the judge is then told
+    only the calendar year, never an invented January fiscal year."""
     try:
         return int((_pack().city or {}).get("fiscal_year_start_month", 1) or 1)
-    except Exception:
-        return 1
+    except Exception as e:
+        print(
+            f"warning: city pack unreadable ({type(e).__name__}: {e}); period context gives calendar years only",
+            file=sys.stderr,
+        )
+        return None
 
 
-def period_context(day: str, start_month: int | None = None) -> str:
+def period_context(day: str, start_month: int | None = None, marked: dict | None = None) -> str:
     """What was in progress on the day an answer was given, stated for the
     judge. The app tells its own model this at startup from the live data
     (data_model.year_context); offline the judge has only the date, and
@@ -211,6 +220,12 @@ def period_context(day: str, start_month: int | None = None) -> str:
 
     m = fy_start_month() if start_month is None else start_month
     d = date.fromisoformat(day)
+    note = _marked_note(marked)
+    if m is None:
+        return (
+            f"The answer was given on {d.isoformat()}. On that date calendar year {d.year} was in progress, "
+            f"so it is partial; calendar year {d.year - 1} had ended." + note
+        )
     if m <= 1:
         fy, fy_from, fy_to = d.year, date(d.year, 1, 1), date(d.year, 12, 31)
     else:
@@ -221,8 +236,36 @@ def period_context(day: str, start_month: int | None = None) -> str:
         f"The answer was given on {d.isoformat()}. On that date fiscal year {fy} "
         f"({fy_from:%B %Y} to {fy_to:%B %Y}) and calendar year {d.year} were in progress, so they are "
         f"partial; fiscal year {fy - 1} and calendar year {d.year - 1} had ended. Recently ended "
-        f"years can still be receiving late entries."
+        f"years can still be receiving late entries." + note
     )
+
+
+def _marked_note(marked: dict | None) -> str:
+    """What the app itself marked partial on the answer's chart or headline.
+    The app decides from data coverage (the newest payment date), which can
+    keep a year partial for weeks after it closes; that takes precedence."""
+    if not marked:
+        return ""
+    labels = ", ".join(str(x) for x in marked.get("partial_labels") or [])
+    through = marked.get("data_through")
+    if not labels and not through:
+        return ""
+    what = f"the period(s) {labels}" if labels else "the latest period"
+    return f" The app itself marked {what} partial on this answer" + (f" (data through {through})." if through else ".")
+
+
+def _markers(charts: list, headlines: list) -> dict | None:
+    """partial_labels / data_through from the chart frame, and the
+    headline's partial_label: the app's own reading of what was partial."""
+    labels, through = [], None
+    for c in charts:
+        labels += [str(x) for x in c.get("partial_labels") or []]
+        through = through or c.get("data_through")
+    for h in headlines:
+        if h.get("partial_label"):
+            labels.append(str(h["partial_label"]))
+    labels = list(dict.fromkeys(labels))
+    return {"partial_labels": labels, "data_through": through} if labels or through else None
 
 
 def city_facts() -> str:
@@ -283,6 +326,7 @@ def digest(rec: dict) -> dict:
         "rows": last.get("rows") or [],
         "headline": next((e for e in all_of("headline")), None),
         "chart_type": next((e.get("chart_type") or e.get("kind") for e in all_of("chart")), None),
+        "marked": _markers(all_of("chart"), all_of("headline")),
         "interpretation": "".join(text_of("interpretation")),
         "notes": text_of("note"),
         "sources": [
@@ -365,7 +409,7 @@ def render_case(d: dict) -> str:
     if d["errors"]:
         parts.append(_block("error_shown", "\n".join(f"- {e}" for e in d["errors"])))
     if d.get("day"):
-        parts.append("Period context: " + period_context(d["day"]))
+        parts.append("Period context: " + period_context(d["day"], marked=d.get("marked")))
     flags = []
     if d["sql_attempts"] > 1:
         flags.append("earlier queries were replaced; the one shown is the one that was served")

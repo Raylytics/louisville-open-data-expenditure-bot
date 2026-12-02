@@ -545,7 +545,7 @@ def test_the_case_carries_the_period_context(monkeypatch):
     rec = _rec()
     case = judge.render_case(judge.digest(rec))
     assert f"The answer was given on {rec['day']}" in case
-    assert "Period context:" in case and "only those are" in judge.build_system()
+    assert "Period context:" in case and "or that the case marks partial" in judge.build_system()
 
 
 def test_retrieved_legislation_is_shown_to_the_judge():
@@ -557,3 +557,42 @@ def test_retrieved_legislation_is_shown_to_the_judge():
     block = case.split("<retrieved_documents>")[1].split("</retrieved_documents>")[0]
     assert "R-083-21: ARP priorities" in block
     assert "<retrieved_documents>" in judge.build_system()
+
+
+# --- roborev 7872 -----------------------------------------------------------
+
+
+def test_the_apps_own_partial_marker_reaches_the_judge(monkeypatch):
+    """The app marks a year partial from data coverage (data_through), not
+    the calendar: just after a fiscal year closes its last weeks are still
+    missing. The judge must hear that, or a correct caveat reads as wrong."""
+    monkeypatch.setattr(judge, "fy_start_month", lambda: 7)
+    evs = _events()
+    evs.insert(
+        -1,
+        {
+            "type": "chart",
+            "chart_type": "line",
+            "labels": ["2025", "2026", "2027"],
+            "values": [1, 2, 3],
+            "partial_labels": ["2027"],
+            "data_through": "2027-06-20",
+        },
+    )
+    case = judge.render_case(judge.digest(_rec(events=evs)))
+    assert "2027" in case and "data through 2027-06-20" in case
+    assert "marked" in case and "partial" in case
+    assert "or that the case marks partial" in judge.build_system()
+
+
+def test_an_unreadable_city_pack_never_invents_a_january_fiscal_year(monkeypatch):
+    def broken():
+        raise FileNotFoundError("no pack")
+
+    monkeypatch.setattr(judge, "_pack", broken)
+    judge.fy_start_month.cache_clear()
+    try:
+        ctx = judge.period_context("2026-12-01")
+    finally:
+        judge.fy_start_month.cache_clear()
+    assert "fiscal year" not in ctx and "calendar year 2026" in ctx
