@@ -999,22 +999,26 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
         r[0] for r in con.execute(f"SELECT DISTINCT col FROM {VALUE_INDEX_TABLE} WHERE tbl = ?", [primary]).fetchall()
     }
 
-    def matches(column: str, literal: str, like: bool) -> int:
-        test = "val ILIKE ?" if like else "val = ?"
+    def matches(column: str, literal: str, like: bool, folded: bool = False) -> int:
+        # a LOWER/UPPER/TRIM-wrapped column compares regardless of case and
+        # padding: the index keeps canonical casing (roborev 7896)
+        test = "val ILIKE ?" if like else ("lower(trim(val)) = lower(trim(?))" if folded else "val = ?")
         row = con.execute(
             f"SELECT COALESCE(SUM(n), 0) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
             [primary, column, literal],
         ).fetchone()
         return int(row[0] or 0)
 
-    def column_of(node) -> str | None:
-        if node.get("class") == "FUNCTION" and (node.get("function_name") or "").lower() in _COLUMN_WRAPPERS:
+    def column_of(node) -> tuple[str | None, bool]:
+        """(indexed column, wrapped in LOWER/UPPER/TRIM)."""
+        folded = node.get("class") == "FUNCTION" and (node.get("function_name") or "").lower() in _COLUMN_WRAPPERS
+        if folded:
             kids = node.get("children") or []
             node = kids[0] if len(kids) == 1 else {}
         if node.get("class") != "COLUMN_REF":
-            return None
+            return None, False
         col = (node.get("column_names") or [None])[-1]
-        return col if col in indexed else None
+        return (col, folded) if col in indexed else (None, False)
 
     def text_of(node) -> str | None:
         if node.get("class") != "CONSTANT":
@@ -1034,19 +1038,19 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
             vals = [v for v in vals if v is not None]
             return min(vals) if vals else None
         if node.get("class") == "FUNCTION" and node.get("function_name") in _NAME_MATCH_FUNCS and len(kids) == 2:
-            col, lit = column_of(kids[0]), text_of(kids[1])
+            (col, _), lit = column_of(kids[0]), text_of(kids[1])
             return matches(col, lit, like=True) if col and lit is not None else None
         if kind == "COMPARE_EQUAL":
             left, right = node.get("left") or {}, node.get("right") or {}
-            col, lit = column_of(left), text_of(right)
+            (col, folded), lit = column_of(left), text_of(right)
             if not col:
-                col, lit = column_of(right), text_of(left)
-            return matches(col, lit, like=False) if col and lit is not None else None
+                (col, folded), lit = column_of(right), text_of(left)
+            return matches(col, lit, like=False, folded=folded) if col and lit is not None else None
         if kind == "COMPARE_IN" and kids:
-            col, lits = column_of(kids[0]), [text_of(k) for k in kids[1:]]
+            (col, folded), lits = column_of(kids[0]), [text_of(k) for k in kids[1:]]
             if not col or not lits or None in lits:
                 return None
-            return sum(matches(col, lit, like=False) for lit in lits)
+            return sum(matches(col, lit, like=False, folded=folded) for lit in lits)
         return None  # NOT, <>, ranges, numbers: nothing about names
 
     found = []

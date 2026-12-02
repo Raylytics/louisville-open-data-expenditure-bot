@@ -437,3 +437,14 @@ def test_an_or_across_columns_is_one_set_of_alternatives(con):
         "(agency_canonical ILIKE '%fire%' OR spend_category ILIKE '%zzqx%') AND fiscal_year = 2031"
     )
     assert not g.thin_name_match(con, across, _cfg())
+
+
+def test_a_case_folded_column_matches_whatever_the_casing(con):
+    """roborev 7896: LOWER(col) = 'louisville fire' finds the agency's four
+    payments, so it is not a name that matched nothing."""
+    folded = "SELECT SUM(extended_amount) FROM expenditures WHERE LOWER(agency_canonical) = 'louisville fire'"
+    assert not g.thin_name_match(con, folded, _cfg())
+    listed = "SELECT SUM(extended_amount) FROM expenditures WHERE UPPER(agency_canonical) IN ('LOUISVILLE FIRE')"
+    assert not g.thin_name_match(con, listed, _cfg())
+    missing = "SELECT SUM(extended_amount) FROM expenditures WHERE LOWER(payee_canonical) = 'zzqx'"
+    assert g.thin_name_match(con, missing, _cfg())
