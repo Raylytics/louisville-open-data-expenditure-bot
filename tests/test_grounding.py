@@ -448,3 +448,17 @@ def test_a_case_folded_column_matches_whatever_the_casing(con):
     assert not g.thin_name_match(con, listed, _cfg())
     missing = "SELECT SUM(extended_amount) FROM expenditures WHERE LOWER(payee_canonical) = 'zzqx'"
     assert g.thin_name_match(con, missing, _cfg())
+
+
+def test_a_name_wrapped_in_a_case_function_is_still_a_name_search(con):
+    """louisville-open-data-j2f: UPPER(col) = UPPER('...') and
+    LOWER(col) LIKE LOWER('%...%') look for a name as much as a bare
+    literal does; a wrapped name that matched nothing is thin."""
+    eq = "SELECT SUM(extended_amount) FROM expenditures WHERE UPPER(payee_canonical) = UPPER('zzqx company')"
+    like = "SELECT SUM(extended_amount) FROM expenditures WHERE LOWER(payee_canonical) LIKE LOWER('%ZZQX%')"
+    listed = "SELECT SUM(extended_amount) FROM expenditures WHERE payee_canonical IN (UPPER('zzqx'))"
+    assert g.thin_name_match(con, eq, _cfg())
+    assert g.thin_name_match(con, like, _cfg())
+    assert g.thin_name_match(con, listed, _cfg())
+    real = "SELECT SUM(extended_amount) FROM expenditures WHERE UPPER(agency_canonical) = UPPER('louisville fire')"
+    assert not g.thin_name_match(con, real, _cfg())
