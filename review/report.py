@@ -6,7 +6,7 @@ low, where the judge and the visitor disagree, what was slow, which words the
 bot failed to map onto the data, and which questions are worth a regression
 case.
 
-    AWS_PROFILE=lou python review/pull_interactions.py --days 7
+    python review/pull_interactions.py --days 7   # see its docstring for the MFA credentials step
     python review/judge.py --days 7
     python review/report.py --days 7        # writes <data>/reports/<end>-weekly.md
 

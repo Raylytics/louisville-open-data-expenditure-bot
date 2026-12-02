@@ -7,7 +7,10 @@ files, so a review pass pays the DynamoDB read once.
 
     # production: the read-only side of the lou profile (MFA in a real
     # terminal first: aws sts get-caller-identity --profile lou). Tier 1.
-    AWS_PROFILE=lou python review/pull_interactions.py --days 7
+    # boto3 does not reuse the CLI's MFA cache (AWS_PROFILE=lou waits for a
+    # code on stdin), so export the CLI's temporary credentials instead:
+    eval "$(aws configure export-credentials --profile lou --format env)"
+    AWS_REGION=us-east-1 python review/pull_interactions.py --days 7
     # a local run's records
     python review/pull_interactions.py --local .stats/interactions.jsonl --days 3
 

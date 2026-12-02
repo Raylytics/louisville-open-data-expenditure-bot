@@ -254,11 +254,11 @@ def test_a_second_run_grades_nothing_and_rejudge_grades_again(tmp_path):
 def test_a_new_rubric_version_regrades(tmp_path, monkeypatch):
     _write_day(tmp_path, [_rec(0)])
     judge.run(FakeClient(), tmp_path, [DAY], log=lambda *_: None)
-    monkeypatch.setattr(judge, "RUBRIC_VERSION", "2")
+    monkeypatch.setattr(judge, "RUBRIC_VERSION", judge.RUBRIC_VERSION + "-next")
     client = FakeClient()
     judge.run(client, tmp_path, [DAY], log=lambda *_: None)
     assert len(client.calls) == 1
-    assert judge.load_verdicts(tmp_path, DAY)[_only(tmp_path)]["rubric"] == "2"
+    assert judge.load_verdicts(tmp_path, DAY)[_only(tmp_path)]["rubric"] == judge.RUBRIC_VERSION
 
 
 def _only(tmp_path):
@@ -525,3 +525,24 @@ def test_an_unparseable_verdict_is_recorded_and_the_run_goes_on(tmp_path):
     assert totals["errors"] == 1 and totals["graded"] == 1 and len(client.calls) == 2
     v = judge.load_verdicts(tmp_path, DAY)
     assert "unparseable verdict" in v[a["answer_id"]]["judge_error"] and v[b["answer_id"]]["grade"] == "B"
+
+
+# --- period context (the judge read FY2026 as partial on 2026-12-01) ---------
+
+
+def test_period_context_names_the_year_in_progress_on_the_answer_date():
+    ctx = judge.period_context("2026-12-01", 7)
+    assert "fiscal year 2027 (July 2026 to June 2027)" in ctx and "calendar year 2026 were in progress" in ctx
+    assert "fiscal year 2026 and calendar year 2025 had ended" in ctx
+    assert "fiscal year 2026 (July 2025 to June 2026)" in judge.period_context("2026-06-30", 7)
+    assert "fiscal year 2027" in judge.period_context("2026-07-01", 7)
+    jan = judge.period_context("2026-03-15", 1)
+    assert "fiscal year 2026 (January 2026 to December 2026)" in jan
+
+
+def test_the_case_carries_the_period_context(monkeypatch):
+    monkeypatch.setattr(judge, "fy_start_month", lambda: 7)
+    rec = _rec()
+    case = judge.render_case(judge.digest(rec))
+    assert f"The answer was given on {rec['day']}" in case
+    assert "Period context:" in case and "only those are" in judge.build_system()

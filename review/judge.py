@@ -6,7 +6,7 @@ grade each answer against the rubric from `eval/judge-2026-09-25.md`
 verdict per answer under `<data>/verdicts/<day>.jsonl`. The weekly report and
 the golden-case drafts read those files.
 
-    AWS_PROFILE=lou python review/pull_interactions.py --days 7
+    python review/pull_interactions.py --days 7   # see its docstring for the MFA credentials step
     python review/judge.py --days 7 --dry-run      # how many calls it would make
     python review/judge.py --days 7                # needs ANTHROPIC_API_KEY (or an `ant auth login` profile)
 
@@ -42,7 +42,7 @@ JUDGE_MODEL = os.environ.get("REVIEW_JUDGE_MODEL", "claude-opus-5-5")
 JUDGE_EFFORT = os.environ.get("REVIEW_JUDGE_EFFORT", "high")
 # Bump when the rubric or the case rendering changes: verdicts record it, so a
 # report can tell grades made under different rubrics apart.
-RUBRIC_VERSION = "1"
+RUBRIC_VERSION = "2"  # 2: the case carries the answer date and its fiscal/calendar periods
 MAX_TOKENS = 16000
 # A policy decline is re-run on a fallback model inside the same call rather
 # than leaving the answer ungraded.
@@ -132,10 +132,14 @@ What to check, in this order
      the question's nouns: agency, vendor, fund, category, year. A term in
      the question that the query matched to nothing, or to the wrong value,
      is a vocabulary gap: name the term.
-  2. Period. Expenditures are organised by fiscal year (July to June); salary
-     data by calendar year. The latest period is usually partial. An answer
-     that compares a partial period with complete ones, or calls a fiscal
-     year a calendar year, is wrong-period.
+  2. Period. Expenditures are organised by fiscal year; salary data by
+     calendar year. The case states the date the answer was given and which
+     fiscal and calendar year were in progress on that date: only those are
+     partial. Every earlier year had ended, so do not treat the newest year
+     in a result as partial unless it is the one in progress (or the result
+     itself marks it so). An answer that compares a partial period with
+     complete ones without saying so, or calls a fiscal year a calendar
+     year, is wrong-period.
   3. Figures. Every number in the prose must be derivable from the result
      shown. A number that is not is unsupported-claim (D when it is the
      headline figure).
@@ -178,14 +182,51 @@ visible.
 """
 
 
+def _pack():
+    from city_config import load_city_config
+
+    return load_city_config()
+
+
+def fy_start_month() -> int:
+    """The city's fiscal-year start month (Louisville: 7, July to June)."""
+    try:
+        return int((_pack().city or {}).get("fiscal_year_start_month", 1) or 1)
+    except Exception:
+        return 1
+
+
+def period_context(day: str, start_month: int | None = None) -> str:
+    """What was in progress on the day an answer was given, stated for the
+    judge. The app tells its own model this at startup from the live data
+    (data_model.year_context); offline the judge has only the date, and
+    without it it took the newest year in any result for a partial one."""
+    from datetime import date
+
+    m = fy_start_month() if start_month is None else start_month
+    d = date.fromisoformat(day)
+    if m <= 1:
+        fy, fy_from, fy_to = d.year, date(d.year, 1, 1), date(d.year, 12, 31)
+    else:
+        fy = d.year + 1 if d.month >= m else d.year  # named for the year it ends in
+        fy_from = date(fy - 1, m, 1)
+        fy_to = date(fy, m, 1).fromordinal(date(fy, m, 1).toordinal() - 1)
+    return (
+        f"The answer was given on {d.isoformat()}. On that date fiscal year {fy} "
+        f"({fy_from:%B %Y} to {fy_to:%B %Y}) and calendar year {d.year} were in progress, so they are "
+        f"partial; fiscal year {fy - 1} and calendar year {d.year - 1} had ended. Recently ended "
+        f"years can still be receiving late entries."
+    )
+
+
 def city_facts() -> str:
     """The city pack's data facts and per-table notes: the caveats the judge
     must know to tell a missing one from one that was never needed. Best
-    effort: the judge still grades without them."""
+    effort: the judge still grades without them. Facts that need the live
+    data's year values are dropped by the pack; the per-case period context
+    stands in for them."""
     try:
-        from city_config import load_city_config
-
-        pack = load_city_config()
+        pack = _pack()
         facts = [str(f) for f in pack.data_facts_for()]
         notes = [f"{table}: {note}" for table, note in sorted((pack.table_notes or {}).items())]
     except Exception as e:  # a missing pack or data dir must not stop a review
@@ -242,6 +283,7 @@ def digest(rec: dict) -> dict:
         "background": "".join(text_of("background")),
         "errors": text_of("error"),
         "outcome": rec.get("outcome"),
+        "day": rec.get("day"),
         "repaired": any(s.get("id") == "repair" for s in steps),
         "trimmed": bool(rec.get("trimmed")),
         "total_ms": rec.get("total_ms"),
@@ -307,6 +349,8 @@ def render_case(d: dict) -> str:
         parts.append(_block("background_note", d["background"]))
     if d["errors"]:
         parts.append(_block("error_shown", "\n".join(f"- {e}" for e in d["errors"])))
+    if d.get("day"):
+        parts.append("Period context: " + period_context(d["day"]))
     flags = []
     if d["sql_attempts"] > 1:
         flags.append("earlier queries were replaced; the one shown is the one that was served")
