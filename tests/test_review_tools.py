@@ -55,6 +55,8 @@ def _events(*, sql=SQL, rows=((1234.5,),), columns=("total",), prose="Fire spent
 
 def _rec(offset=0, *, question="How much did Fire spend in FY2024?", cache_key="k1", cache_hit=False, **kw):
     now = DAY0 + offset
+    if cache_key != "k1" and question == "How much did Fire spend in FY2024?":
+        question = f"{question} ({cache_key})"  # a different cache entry is a different question
     events = kw.pop("events", None) or _events(**{k: kw.pop(k) for k in list(kw) if k in _events.__kwdefaults__})
     rec = ix.build_record(
         answer_id=ix.new_answer_id(now=now),
@@ -472,3 +474,54 @@ def test_promote_cli_names_ids_it_cannot_find(tmp_path, capsys):
     assert "nope" in capsys.readouterr().err
     drafted = yaml.safe_load((tmp_path / "golden-drafts" / f"{DAY}.yaml").read_text(encoding="utf-8"))
     assert drafted[0]["question"] == rec["question"]
+
+
+# --- roborev 7843 -----------------------------------------------------------
+
+
+def test_answers_that_only_share_a_question_are_each_judged(tmp_path):
+    """Every record carries cache_key = version:question, cached or not
+    (app._cache_key), so the key says "same question", not "same answer". A
+    follow-up asked after different earlier turns, or a success after an
+    error, is a different answer and must get its own verdict."""
+    q = "what about 2023?"
+    after_fire = _rec(0, question=q, cache_key="v1:" + q, sql=SQL.replace("2024", "2023"), prose="Fire: $1.0M in 2023.")
+    after_fire["history"] = [{"role": "user", "content": "Fire spend in 2024?"}]
+    after_parks = _rec(
+        60,
+        question=q,
+        cache_key="v1:" + q,
+        sql="SELECT SUM(extended_amount) FROM expenditures WHERE agency_canonical = 'Parks' AND fiscal_year = 2023",
+        prose="Parks: $9.9M in 2023.",
+    )
+    after_parks["history"] = [{"role": "user", "content": "Parks spend in 2024?"}]
+    errored = _rec(120, question="Top vendors?", cache_key="v1:top vendors?", prose="", error="Service error")
+    succeeded = _rec(180, question="Top vendors?", cache_key="v1:top vendors?", prose="The top vendor is A.")
+    _write_day(tmp_path, [after_fire, after_parks, errored, succeeded])
+    client = FakeClient([_verdict(grade="A"), _verdict(grade="C"), _verdict(grade="D"), _verdict(grade="B")])
+
+    totals = judge.run(client, tmp_path, [DAY], log=lambda *_: None)
+
+    assert len(client.calls) == 4 and totals["reused"] == 0
+    v = judge.load_verdicts(tmp_path, DAY)
+    assert [v[r["answer_id"]]["grade"] for r in (after_fire, after_parks, errored, succeeded)] == ["A", "C", "D", "B"]
+
+
+def test_an_unparseable_verdict_is_recorded_and_the_run_goes_on(tmp_path):
+    """messages.parse validates the reply itself and raises pydantic's
+    ValidationError on prose or on JSON cut off at max_tokens."""
+    import pydantic
+
+    try:
+        judge.Verdict.model_validate_json('{"grade": "A", "categ')
+    except pydantic.ValidationError as e:
+        cut_off = e
+    a, b = _rec(0, question="one?"), _rec(60, question="two?")
+    _write_day(tmp_path, [a, b])
+    client = FakeClient([cut_off, _verdict(grade="B")])
+
+    totals = judge.run(client, tmp_path, [DAY], log=lambda *_: None)
+
+    assert totals["errors"] == 1 and totals["graded"] == 1 and len(client.calls) == 2
+    v = judge.load_verdicts(tmp_path, DAY)
+    assert "unparseable verdict" in v[a["answer_id"]]["judge_error"] and v[b["answer_id"]]["grade"] == "B"

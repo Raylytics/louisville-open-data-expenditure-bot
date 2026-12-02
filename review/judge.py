@@ -12,8 +12,9 @@ the golden-case drafts read those files.
 
 Every graded answer is one Claude call, so this costs money: `--dry-run`
 first, `--limit N` to cap a run. A run is resumable (answers that already have
-a verdict are skipped unless `--rejudge`), and a replay of a cached answer
-reuses the verdict of the answer it replays instead of paying for it again.
+a verdict are skipped unless `--rejudge`), and an answer whose case is
+identical to one already graded (a replay of a cached answer) reuses that
+verdict instead of paying for it again.
 
 The judge sees what the visitor saw (question, SQL, result table, prose,
 notes) and nothing else: records carry no IP, user agent or identity, and the
@@ -24,6 +25,7 @@ independent. That independence is what makes a disagreement worth reading.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -31,7 +33,7 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from review.pull_interactions import DEFAULT_OUT, days_ending  # noqa: E402
@@ -318,12 +320,15 @@ def render_case(d: dict) -> str:
 
 
 def verdict_key(rec: dict) -> str:
-    """Answers that are byte-for-byte the same answer share a verdict: a
-    replay of a cached answer carries the same frames as the answer it
-    replays, and both name the cache entry."""
-    if rec.get("cache_key") and rec.get("cache_version"):
-        return f"cache:{rec['cache_version']}:{rec['cache_key']}"
-    return f"answer:{rec.get('answer_id')}"
+    """Two records share a verdict only when the judge would be shown exactly
+    the same case: the key is a hash of that case. A replay of a cached answer
+    carries the frames of the answer it replays, so it matches; answers that
+    merely share a question do not. (`cache_key` cannot be the key: the app
+    stamps `version:question` on every record, cached or not, so follow-ups
+    after different earlier turns, an error and a later success, or an answer
+    regenerated after an eviction would all have shared one grade.)"""
+    case = render_case(digest(rec))
+    return "case:" + hashlib.sha256(case.encode("utf-8")).hexdigest()[:32]
 
 
 def skip_reason(rec: dict) -> str | None:
@@ -365,6 +370,11 @@ def judge_one(client, system: str, rec: dict) -> dict:
         return {"judge_error": f"API error {e.status_code}: {e.message}"}
     except anthropic.APIConnectionError as e:
         return {"judge_error": f"network error: {e}"}
+    except ValidationError as e:
+        # parse() validates the reply before returning it, so prose in place
+        # of JSON, or JSON cut off at max_tokens, arrives here as an exception
+        # with no response to inspect.
+        return {"judge_error": f"unparseable verdict: {e.errors()[0].get('msg', 'invalid')}"[:300]}
 
     usage = getattr(resp, "usage", None)
     out = {
