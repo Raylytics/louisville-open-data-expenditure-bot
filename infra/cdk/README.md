@@ -117,9 +117,10 @@ and that step is yours in Cloudflare:
    the real hostname. Then on the Air: stop the container but keep it
    (`docker stop louisville-bot`), and set `CONTAINER=` in the heartbeat
    LaunchAgent; the tunnel can stay up.
-7. Rollback at any point: `./infra/cdk/cutover.sh rollback` prints it (DNS
-   back, `docker start`). Decommission the container only after a week of
-   clean monitoring.
+7. Rollback while the container existed was DNS back plus `docker start`.
+   The container was decommissioned on 2026-12-02 after ten weeks on AWS, so
+   that path is gone: `./infra/cdk/cutover.sh rollback` now prints how to
+   redeploy an earlier commit instead.
 
 Once bound, the hostname is durable: `deploy.sh` reads `PublicDomain` and
 `CertificateArn` from the live stack and re-applies them on every deploy that

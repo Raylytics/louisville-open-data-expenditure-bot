@@ -224,8 +224,11 @@ NTFY_TOPIC=op://Credentials/mac-server-ntfy/credential \
 > The plist uses `StartCalendarInterval` (every minute), **not** `StartInterval`:
 > launchd holds `StartInterval` jobs pending while the GUI session is idle or
 > locked, which stopped this heartbeat unnoticed from ~2026-09-01 to 2026-09-23.
-> It also sets `CONTAINER=""` since the AWS cutover (no container to self-heal);
-> restore `louisville-bot` there only when rolling back to the Air.
+> It also sets `CONTAINER=""` since the AWS cutover (no container to self-heal).
+> The container itself was removed from the Air on 2026-12-02, so leave it
+> empty unless a self-hosted container is built again. The heartbeat keeps
+> running from the checkout at `/Users/macserver/projects/louisville-open-data`:
+> that directory and this LaunchAgent are what is left of Lou on the Air.
 
 > ⚠️ **LaunchAgents only run inside a logged-in GUI session.** The Air auto-logs-in as
 > `macserver`, so this is fine — but if auto-login is ever disabled, the heartbeat dies
