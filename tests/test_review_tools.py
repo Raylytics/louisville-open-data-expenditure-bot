@@ -254,11 +254,11 @@ def test_a_second_run_grades_nothing_and_rejudge_grades_again(tmp_path):
 def test_a_new_rubric_version_regrades(tmp_path, monkeypatch):
     _write_day(tmp_path, [_rec(0)])
     judge.run(FakeClient(), tmp_path, [DAY], log=lambda *_: None)
-    monkeypatch.setattr(judge, "RUBRIC_VERSION", "2")
+    monkeypatch.setattr(judge, "RUBRIC_VERSION", judge.RUBRIC_VERSION + "-next")
     client = FakeClient()
     judge.run(client, tmp_path, [DAY], log=lambda *_: None)
     assert len(client.calls) == 1
-    assert judge.load_verdicts(tmp_path, DAY)[_only(tmp_path)]["rubric"] == "2"
+    assert judge.load_verdicts(tmp_path, DAY)[_only(tmp_path)]["rubric"] == judge.RUBRIC_VERSION
 
 
 def _only(tmp_path):
@@ -525,3 +525,74 @@ def test_an_unparseable_verdict_is_recorded_and_the_run_goes_on(tmp_path):
     assert totals["errors"] == 1 and totals["graded"] == 1 and len(client.calls) == 2
     v = judge.load_verdicts(tmp_path, DAY)
     assert "unparseable verdict" in v[a["answer_id"]]["judge_error"] and v[b["answer_id"]]["grade"] == "B"
+
+
+# --- period context (the judge read FY2026 as partial on 2026-12-01) ---------
+
+
+def test_period_context_names_the_year_in_progress_on_the_answer_date():
+    ctx = judge.period_context("2026-12-01", 7)
+    assert "fiscal year 2027 (July 2026 to June 2027)" in ctx and "calendar year 2026 were in progress" in ctx
+    assert "fiscal year 2026 and calendar year 2025 had ended" in ctx
+    assert "fiscal year 2026 (July 2025 to June 2026)" in judge.period_context("2026-06-30", 7)
+    assert "fiscal year 2027" in judge.period_context("2026-07-01", 7)
+    jan = judge.period_context("2026-03-15", 1)
+    assert "fiscal year 2026 (January 2026 to December 2026)" in jan
+
+
+def test_the_case_carries_the_period_context(monkeypatch):
+    monkeypatch.setattr(judge, "fy_start_month", lambda: 7)
+    rec = _rec()
+    case = judge.render_case(judge.digest(rec))
+    assert f"The answer was given on {rec['day']}" in case
+    assert "Period context:" in case and "or that the case marks partial" in judge.build_system()
+
+
+def test_retrieved_legislation_is_shown_to_the_judge():
+    """The bot may cite what retrieval found; without the list, every
+    citation looked unsupported to the judge."""
+    evs = _events()
+    evs.insert(-1, {"type": "sources", "items": [{"file_no": "R-083-21", "title": "ARP priorities", "url": "u"}]})
+    case = judge.render_case(judge.digest(_rec(events=evs)))
+    block = case.split("<retrieved_documents>")[1].split("</retrieved_documents>")[0]
+    assert "R-083-21: ARP priorities" in block
+    assert "<retrieved_documents>" in judge.build_system()
+
+
+# --- roborev 7872 -----------------------------------------------------------
+
+
+def test_the_apps_own_partial_marker_reaches_the_judge(monkeypatch):
+    """The app marks a year partial from data coverage (data_through), not
+    the calendar: just after a fiscal year closes its last weeks are still
+    missing. The judge must hear that, or a correct caveat reads as wrong."""
+    monkeypatch.setattr(judge, "fy_start_month", lambda: 7)
+    evs = _events()
+    evs.insert(
+        -1,
+        {
+            "type": "chart",
+            "chart_type": "line",
+            "labels": ["2025", "2026", "2027"],
+            "values": [1, 2, 3],
+            "partial_labels": ["2027"],
+            "data_through": "2027-06-20",
+        },
+    )
+    case = judge.render_case(judge.digest(_rec(events=evs)))
+    assert "2027" in case and "data through 2027-06-20" in case
+    assert "marked" in case and "partial" in case
+    assert "or that the case marks partial" in judge.build_system()
+
+
+def test_an_unreadable_city_pack_never_invents_a_january_fiscal_year(monkeypatch):
+    def broken():
+        raise FileNotFoundError("no pack")
+
+    monkeypatch.setattr(judge, "_pack", broken)
+    judge.fy_start_month.cache_clear()
+    try:
+        ctx = judge.period_context("2026-12-01")
+    finally:
+        judge.fy_start_month.cache_clear()
+    assert "fiscal year" not in ctx and "calendar year 2026" in ctx

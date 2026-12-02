@@ -110,7 +110,11 @@ under the gitignored `review/data/`, because it quotes what visitors typed.
 
 ```bash
 aws sts get-caller-identity --profile lou        # MFA, in a real terminal
-AWS_PROFILE=lou python review/pull_interactions.py --days 7
+# boto3 does not reuse the CLI's cached MFA session: with AWS_PROFILE=lou it
+# waits for a code on stdin and the pull hangs with no output. Hand it the
+# CLI's temporary credentials instead (nothing is printed):
+eval "$(aws configure export-credentials --profile lou --format env)"
+AWS_REGION=us-east-1 python review/pull_interactions.py --days 7
 python review/judge.py --days 7 --dry-run        # how many model calls it would make
 python review/judge.py --days 7                  # ANTHROPIC_API_KEY from .env / 1Password
 python review/report.py --days 7                 # review/data/reports/<end>-weekly.md
@@ -138,6 +142,11 @@ regression case. Verdicts land in `review/data/verdicts/<day>.jsonl`.
   data notes, notices) plus the city pack's `data_facts` and `table_notes`.
   It is **not** shown the star rating, the answer id or the session id, so
   its grade and the visitor's are independent.
+- Each case states the day the answer was given and the fiscal and calendar
+  years in progress on it (from the pack's `fiscal_year_start_month`). The
+  app computes year facts from the live data at startup; offline the judge
+  has only the date, and without it the first real run (2026-12-02) took
+  FY2026, complete since 2026-06-30, for a partial year.
 - Visitor text is untrusted. Each field reaches the judge inside its own tag
   (`<visitor_question>`, `<served_sql>`, `<answer_prose>`, ...), a field
   cannot close its tag or open another, and the rubric says block contents
