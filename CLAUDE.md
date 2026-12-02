@@ -210,7 +210,7 @@ and read `/lou/build` for the timings.
 
 This is a **self-hosted FastAPI app**, NOT a static site. Pushing to GitHub does **not** deploy it (no CI/CD); the running code is baked into the Docker image, so a change is live only after the image is rebuilt and the container recreated.
 
-Server access is via the **mac-shell MCP tool** (not SSH; see the deployment memory). The server (`Air-Server.local`) has `gh` authed and Docker. Deploy steps (one command at a time — the MCP runner is not a full shell: no `&&`, `;`, `|`, or redirection):
+Server access is via the **`mac-server-shell` MCP tool** (called `mac-shell` until 2026-12-02; SSH to `macserver@Air-Server.local` also works, see the mac-server repo). The server (`Air-Server.local`) has `gh` authed and Docker. Deploy steps (one command at a time — the MCP runner is not a full shell: no `&&`, `;`, `|`, or redirection):
 
 ```bash
 # 1. Pull latest code on the server
