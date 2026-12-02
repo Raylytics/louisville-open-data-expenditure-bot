@@ -619,3 +619,12 @@ def test_one_partial_year_is_named_once():
         [{"partial_label": "FY2027"}],
     )
     assert marked["partial_labels"] == ["FY2027"]
+
+
+def test_a_marked_year_stays_partial_however_long_ago_it_closed():
+    """roborev 7891: the app's marker takes precedence at any age. A source
+    lagging five months still has its marked year read as partial, so the
+    rule for older years covers only years the case does not mark."""
+    rubric = " ".join(judge.build_system().split())
+    assert "Treat any older year as complete." not in rubric
+    assert "Treat any older year the case does not mark partial as complete." in rubric

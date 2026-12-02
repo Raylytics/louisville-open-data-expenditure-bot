@@ -140,7 +140,8 @@ What to check, in this order
      (the app marks a year whose data was still incomplete, which can last
      for weeks after it closes). A caveat calling a year partial that closed
      within the last few weeks is fair even when nothing marks it, since its
-     data may still have been incomplete. Treat any older year as complete.
+     data may still have been incomplete. Treat any older year the case
+     does not mark partial as complete.
      An answer that compares a partial period with
      complete ones without saying so, or calls a fiscal year a calendar
      year, is wrong-period.
