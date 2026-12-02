@@ -971,14 +971,15 @@ def thin_name_match(con, sql: str, cfg=None, empty: bool = False) -> bool:
 
     Only payment rows count (roborev 7882): a lookup in salary data or a
     summary table finds one row per person or payee by design, and must never
-    send a person's name to the leads call. On an empty result each name
-    filter counts on its own, so a broad filter ANDed with a name that matched
-    nothing cannot hide it; otherwise the filters are added up, since ORed
-    patterns that together match plenty are not a thin search."""
+    send a person's name to the leads call. Matches add up per column, since
+    ORed patterns and IN-list members on one column are alternatives (one
+    missed spelling empties nothing, roborev 7884). On an empty result each
+    column then counts on its own, so a broad filter ANDed with a name that
+    matched nothing cannot hide it; otherwise every column is added up."""
     primary = (getattr(cfg, "data_quality", None) or {}).get("table", "expenditures")
     if primary not in sql_tables(sql):
         return False
-    counts = []
+    counts: dict[str, int] = {}
     for column, op, literal in sql_literal_filters(sql):
         indexed = con.execute(
             f"SELECT COUNT(*) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ?", [primary, column]
@@ -990,12 +991,12 @@ def thin_name_match(con, sql: str, cfg=None, empty: bool = False) -> bool:
             f"SELECT COALESCE(SUM(n), 0) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
             [primary, column, literal],
         ).fetchone()
-        counts.append(int(row[0] or 0))
+        counts[column] = counts.get(column, 0) + int(row[0] or 0)
     if not counts:
         return False
     if empty:
-        return min(counts) <= THIN_PAYMENTS
-    return sum(counts) <= THIN_PAYMENTS
+        return min(counts.values()) <= THIN_PAYMENTS
+    return sum(counts.values()) <= THIN_PAYMENTS
 
 
 def find_leads(con, suggestions: list, cfg=None) -> list:
