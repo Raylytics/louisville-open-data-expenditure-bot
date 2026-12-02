@@ -1319,6 +1319,84 @@ def generate_background(attempts, question: str, answer: str, budget: float = No
     raise last or TimeoutError("background budget spent before any provider answered")
 
 
+# Leads: when a question's own names find little or nothing in the records,
+# the money connected to it is often filed under other names (the party paid,
+# the program or financing that paid). One short call asks for such names from
+# general knowledge; grounding.find_leads keeps only the ones that are real
+# values in the data, and the answer presents them as unconfirmed leads.
+LEADS_SYSTEM_PROMPT = """You help search a city government's payment records. A search for what the question asks about found little or nothing under its own name.
+
+Payment records name the party that was paid and the program, project or fund that paid, so money connected to a place, event or initiative is often recorded under other names. List up to 6 names that could appear in those records for money connected to the thing asked about: its owner or operator, a team or tenant, the developer or main contractor, the district or neighbourhood it sits in, the program, fund or financing that paid for it (a tax increment financing district, a bond issue, a grant program), or an earlier or official name.
+
+Give only names you have real reason to associate with it; an empty list is a good answer. Write each name as it would appear in a payee, program or fund name, in 1 to 4 words.
+
+Reply with only a JSON array of objects with two keys: "term" (the name) and "why" (one short clause saying how it is connected)."""
+
+LEADS_TIMEOUT = float(os.environ.get("LEADS_TIMEOUT_SECONDS", "15") or 15)
+MAX_LEAD_TERMS = 6
+
+
+def parse_lead_terms(text: str) -> list[dict]:
+    """[{term, why}] from the model's reply; anything unparseable is []."""
+    m = re.search(r"\[.*\]", text or "", re.S)
+    if not m:
+        return []
+    try:
+        items = json.loads(m.group(0))
+    except (json.JSONDecodeError, ValueError):
+        return []
+    out, seen = [], set()
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        term = " ".join(str(it.get("term") or "").split())[:60]
+        if len(term) < 3 or term.lower() in seen:
+            continue
+        seen.add(term.lower())
+        out.append({"term": term, "why": " ".join(str(it.get("why") or "").split())[:160]})
+    return out[:MAX_LEAD_TERMS]
+
+
+def suggest_leads(attempts, question: str, found: str, budget: float = None) -> tuple[list[dict], dict, str]:
+    """([{term, why}], usage, tier) from the first provider that answers in
+    time: names the records might use for money connected to the question.
+
+    attempts: [(client, model, tier), ...] in order, as for
+    generate_background. One try each, no retries, all inside `budget`."""
+    deadline = time.monotonic() + (LEADS_TIMEOUT if budget is None else budget)
+    user_msg = f"Question: {question}\n\nWhat the search found under the question's own names:\n{(found or '')[:800]}"
+    last = None
+    for c, m, tier in attempts:
+        if c is None:
+            continue
+        left = deadline - time.monotonic()
+        if left < 1:
+            break
+        try:
+            resp = c.with_options(timeout=left, max_retries=0).chat.completions.create(
+                model=m,
+                messages=[
+                    {"role": "system", "content": LEADS_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_msg},
+                ],
+                temperature=0.2,
+                max_tokens=1200,
+            )
+            text = _message_text(resp).strip()
+        except Exception as e:  # next provider, if any time is left
+            last = e
+            continue
+        usage = {}
+        if getattr(resp, "usage", None):
+            usage = {
+                "prompt_tokens": resp.usage.prompt_tokens or 0,
+                "completion_tokens": resp.usage.completion_tokens or 0,
+                "total_tokens": resp.usage.total_tokens or 0,
+            }
+        return parse_lead_terms(text), usage, tier
+    raise last or TimeoutError("leads budget spent before any provider answered")
+
+
 def refine_events_with_fallback(
     refine_iter, draft, send, transform=None, on_fail=None, timeout=90, counter=None, sink=None
 ):

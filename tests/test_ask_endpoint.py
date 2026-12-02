@@ -92,6 +92,8 @@ def _fast_and_isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(app, "INTERACTIONS", interactions.FileInteractions(str(tmp_path / "interactions.jsonl")))
     # The background call is an LLM call too: never let a test reach one.
     monkeypatch.setattr(app, "generate_background", lambda *a, **k: ("NONE", {}, "paid"))
+    # So is the leads call on an empty or thin result.
+    monkeypatch.setattr(app, "suggest_leads", lambda *a, **k: ([], {}, "paid"))
     app.ip_requests.clear()
     app.response_cache.clear()
     yield
@@ -1011,6 +1013,7 @@ def test_cache_version_includes_the_event_schema_version():
     # The background prompt is model-visible input: a change to it must
     # orphan cached answers like every other prompt.
     assert "BACKGROUND_SYSTEM_PROMPT" in src
+    assert "LEADS_SYSTEM_PROMPT" in src and "format_leads" in src  # leads reach the model too
     assert "CONFIG.table_notes" in src  # notes are cached with the answer
 
 
@@ -1416,3 +1419,128 @@ def test_ratings_report_an_unavailable_store_honestly(client, monkeypatch, tmp_p
     monkeypatch.setattr(app, "INTERACTIONS", interactions.FileInteractions(str(blocked / "ix.jsonl")))
     r = _rate(client, answer_id=aid, stars=5)
     assert r.status_code == 503 and "try again" in r.json()["error"]
+
+
+# ── Leads on an empty or thin result (louisville-open-data-9w5) ─────────────
+
+LEAD_EMPTY_SQL = (
+    "SELECT ROUND(SUM(extended_amount), 2) AS total_spend FROM expenditures "
+    "WHERE payee_canonical ILIKE '%zzqx stadium%' AND is_data_artifact = FALSE"
+)
+
+
+def _a_real_payee():
+    import app
+
+    with app.db_lock:
+        return app.con.execute(
+            "SELECT payee_canonical, SUM(extended_amount) s FROM expenditures WHERE payee_canonical IS NOT NULL "
+            "AND is_data_artifact = FALSE GROUP BY 1 ORDER BY s DESC LIMIT 1"
+        ).fetchone()[0]
+
+
+def test_an_empty_name_search_looks_under_related_names(client, monkeypatch):
+    """The stadium question (2026-11-01): nothing carries the name, so the
+    answer gets real values found under associated names, marked unconfirmed,
+    and the headline and chart stay off."""
+    import app
+
+    payee = _a_real_payee()
+    seen = {}
+
+    def leads(attempts, question, found, budget=None):
+        seen["found"] = found
+        return (
+            [{"term": payee, "why": "runs the place"}, {"term": "No Such Name Anywhere", "why": "x"}],
+            {"total_tokens": 7},
+            "paid",
+        )
+
+    def interpret(client_, model, system, prompt, sql, results, **kw):
+        seen["prompt"] = prompt
+        yield "Nothing is named for it."
+
+    monkeypatch.setattr(app, "generate_sql", _fake_generate_sql(LEAD_EMPTY_SQL))
+    monkeypatch.setattr(app, "suggest_leads", leads)
+    monkeypatch.setattr(app, "interpret_results_stream", interpret)
+    ev = _events(_post(client, "How much did the city pay for Zzqx Stadium?"))
+    step = next(e for e in ev if e["type"] == "step" and e["id"] == "explore")
+    assert step["status"] == "ok" and step["detail"]["trigger"] == "empty"
+    assert step["detail"]["found"] == [f"payee_canonical = {payee}"], "only names that exist in the data"
+    assert seen["found"] == "nothing"
+    assert "Possible leads (NOT part of the query result)" in seen["prompt"] and payee in seen["prompt"]
+    assert "No Such Name Anywhere" not in seen["prompt"]
+    assert "headline" not in _types(ev) and "chart" not in _types(ev)
+
+
+def test_a_thin_result_carries_leads_into_the_answer_but_not_the_figures(client, monkeypatch):
+    import app
+
+    with app.db_lock:
+        rare = app.con.execute(
+            "SELECT val FROM _value_index WHERE tbl = 'expenditures' AND col = 'payee_canonical' AND n = 1 "
+            "AND val NOT LIKE '%''%' LIMIT 1"
+        ).fetchone()[0]
+    big = _a_real_payee()
+    thin_sql = (
+        "SELECT payee_canonical, ROUND(SUM(extended_amount), 2) AS total_spend FROM expenditures "
+        f"WHERE payee_canonical = '{rare}' GROUP BY 1"
+    )
+    seen = {}
+
+    def interpret(client_, model, system, question, sql, results, **kw):
+        seen["results"] = results
+        yield "draft"
+
+    def refine(client_, model, question, sql, results, draft, **kw):
+        seen["refine"] = results
+        yield "Refined."
+
+    monkeypatch.setattr(app, "generate_sql", _fake_generate_sql(thin_sql))
+    monkeypatch.setattr(app, "suggest_leads", lambda *a, **k: ([{"term": big, "why": "owner"}], {}, "paid"))
+    monkeypatch.setattr(app, "interpret_results_stream", interpret)
+    monkeypatch.setattr(app, "refine_interpretation_stream", refine)
+    ev = _events(_post(client, f"How much did the city pay {rare}?"))
+    step = next(e for e in ev if e["type"] == "step" and e["id"] == "explore")
+    assert step["detail"]["trigger"] == "thin"
+    assert big in seen["results"] and big in seen["refine"]
+    results_evt = next(e for e in ev if e["type"] == "results")
+    assert big not in json.dumps(results_evt), "the results table is the query result alone"
+
+
+def test_a_normal_answer_never_looks_for_leads(client, monkeypatch):
+    import app
+
+    called = []
+    _answer_fakes(monkeypatch)
+    monkeypatch.setattr(app, "suggest_leads", lambda *a, **k: called.append(1) or ([], {}, "paid"))
+    ev = _events(_post(client, "Which agencies spent the most in fiscal year 2025?"))
+    assert not called and not [e for e in ev if e["type"] == "step" and e["id"] == "explore"]
+
+
+def test_a_failed_leads_call_still_answers(client, monkeypatch):
+    import app
+
+    def boom(*a, **k):
+        raise TimeoutError("leads budget spent")
+
+    monkeypatch.setattr(app, "generate_sql", _fake_generate_sql(LEAD_EMPTY_SQL))
+    monkeypatch.setattr(app, "suggest_leads", boom)
+    monkeypatch.setattr(app, "interpret_results_stream", _fake_interpret_stream("Nothing is named for it."))
+    ev = _events(_post(client, "How much did the city pay for Zzqx Stadium?"))
+    step = next(e for e in ev if e["type"] == "step" and e["id"] == "explore")
+    assert step["status"] == "failed" and step["detail"]["error"] == "TimeoutError"
+    assert "interpretation" in _types(ev) and _types(ev)[-1] == "done"
+
+
+def test_an_empty_result_for_a_year_the_data_lacks_does_not_look_for_leads(client, monkeypatch):
+    """Empty because of the year, not because a name matched nothing: the
+    agency is a real, well-used value, so there is nothing to look under."""
+    import app
+
+    called = []
+    monkeypatch.setattr(app, "generate_sql", _fake_generate_sql(GENUINE_EMPTY_SQL))
+    monkeypatch.setattr(app, "suggest_leads", lambda *a, **k: called.append(1) or ([], {}, "paid"))
+    monkeypatch.setattr(app, "interpret_results_stream", _fake_interpret_stream("The data stops before 2031."))
+    ev = _events(_post(client, "How much did Louisville Fire spend in fiscal year 2031?"))
+    assert not called and not [e for e in ev if e["type"] == "step" and e["id"] == "explore"]

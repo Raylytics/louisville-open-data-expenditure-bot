@@ -347,6 +347,15 @@ def question_terms(question: str, cfg=None) -> list:
     # "plan" cannot drag in every 'Retirement Plan' line.
     syn = synonyms_for(cfg)
     covered = set()
+    # A phrase the pack knows is found whatever its capitalization: visitors
+    # type names in lowercase ("Lynn family stadium"), and its words matched
+    # one by one find whatever shares a word with it (a caterer, a street).
+    lowered = question.lower()
+    known = sorted((k for k in syn if " " in k), key=lambda k: (lowered.find(k), -len(k)))
+    for phrase in known:
+        if re.search(r"(?<![a-z0-9])" + re.escape(phrase) + r"(?![a-z0-9])", lowered):
+            add(phrase)
+            covered.update(w for w in phrase.split() if w not in stop)
     for m in re.finditer(r"\b([A-Z][A-Za-z&'-]+(?:\s+[A-Z][A-Za-z&'-]+){1,3})\b", question):
         phrase = m.group(1).lower()
         words = [w for w in phrase.split() if w not in stop]
@@ -933,8 +942,119 @@ def format_repair_hint(diagnoses: list, cfg=None, instruct: bool = True) -> str:
     lines.append(
         "Rewrite the query using these real values (prefer the covering pattern when "
         "several values belong together). Keep everything else — the year, the "
-        "department, the aggregation — exactly as the question asked. If the data "
+        "department, the aggregation — exactly as the question asked. When the question "
+        "names a specific place, organisation or event, use a value only if it is that same "
+        "thing: a value sharing one word of the name is something else. If the data "
         "genuinely has nothing for the question, return the original query unchanged. "
         "Return ONLY the SQL."
+    )
+    return "\n".join(lines)
+
+
+# ── Leads (little or nothing found under the question's own names) ──────────
+
+# A name pattern that matched at most this many payments, across all years,
+# counts as finding next to nothing: worth a look under related names.
+THIN_PAYMENTS = 3
+LEADS_PER_TERM = 2
+MAX_LEADS = 8
+# A suggested name matching more values than this is a common word, not a name.
+LEAD_TERM_MAX_VALUES = 15
+
+
+def thin_name_match(con, sql: str, cfg=None, empty: bool = False) -> bool:
+    """True when the SQL looks for something by name (=, IN, LIKE or ILIKE on
+    a text column of the primary payments table) and those names match at
+    most THIN_PAYMENTS payments: the result, if any, is next to nothing. A
+    name the vocabulary block offered counts like a pattern the model wrote
+    (payee_canonical = 'KFC YUM CENTER CONC' is 2 payments).
+
+    Only payment rows count (roborev 7882): a lookup in salary data or a
+    summary table finds one row per person or payee by design, and must never
+    send a person's name to the leads call. On an empty result each name
+    filter counts on its own, so a broad filter ANDed with a name that matched
+    nothing cannot hide it; otherwise the filters are added up, since ORed
+    patterns that together match plenty are not a thin search."""
+    primary = (getattr(cfg, "data_quality", None) or {}).get("table", "expenditures")
+    if primary not in sql_tables(sql):
+        return False
+    counts = []
+    for column, op, literal in sql_literal_filters(sql):
+        indexed = con.execute(
+            f"SELECT COUNT(*) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ?", [primary, column]
+        ).fetchone()[0]
+        if not indexed:
+            continue  # not a column of the payments table the index holds
+        test = "val = ?" if op == "=" else "val ILIKE ?"
+        row = con.execute(
+            f"SELECT COALESCE(SUM(n), 0) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
+            [primary, column, literal],
+        ).fetchone()
+        counts.append(int(row[0] or 0))
+    if not counts:
+        return False
+    if empty:
+        return min(counts) <= THIN_PAYMENTS
+    return sum(counts) <= THIN_PAYMENTS
+
+
+def find_leads(con, suggestions: list, cfg=None) -> list:
+    """The suggested names that are real values in the primary (dollar)
+    table, with their all-years totals: [{term, why, column, value, dollars,
+    payments}]. Names the data does not hold are dropped, so every lead the
+    reader sees exists in the records, whatever its connection turns out to be."""
+    if not suggestions or not _index_exists(con):
+        return []
+    primary = (getattr(cfg, "data_quality", None) or {}).get("table", "expenditures")
+    leads, seen = [], set()
+    for s in suggestions:
+        term = str(s.get("term") or "").strip().lower()
+        if len(term) < 3:
+            continue
+        for g in lookup_terms(con, [term], cfg, per_group=LEADS_PER_TERM):
+            if g["table"] != primary or g["total"] > LEAD_TERM_MAX_VALUES:
+                continue
+            for val, weight, n in g["values"]:
+                key = (g["column"], val)
+                if key in seen:
+                    continue
+                seen.add(key)
+                leads.append(
+                    {
+                        "term": s.get("term"),
+                        "why": s.get("why") or "",
+                        "column": g["column"],
+                        "value": val,
+                        "dollars": float(weight) if weight is not None else None,
+                        "payments": int(n or 0),
+                    }
+                )
+    leads.sort(key=lambda x: -(x["dollars"] or 0))
+    return leads[:MAX_LEADS]
+
+
+def format_leads(leads: list) -> str:
+    """The leads block handed to the model that writes the answer, or ''."""
+    if not leads:
+        return ""
+    lines = [
+        "Possible leads (NOT part of the query result). The query found little or nothing under the "
+        "question's own names, so names associated with it were suggested from general knowledge and "
+        "looked up in the data. Each line below is a real value with its total across all years, but "
+        "nothing in the data links it to the question:"
+    ]
+    for x in leads:
+        money = f"${x['dollars']:,.2f}" if x["dollars"] is not None else "an unknown amount"
+        why = f": {x['why']}" if x["why"] else ""
+        lines.append(
+            f"- {x['column']} = '{x['value']}': {money} across {x['payments']} payment"
+            f"{'' if x['payments'] == 1 else 's'} (searched for '{x['term']}'{why})"
+        )
+    lines.append(
+        "After answering from the query result, present these as possible leads: name each with its "
+        "total and why it might be connected, and say plainly that the connection is unconfirmed and may "
+        "be wrong. Keep them apart from the answer's own figures: they are never added to it and never "
+        "stated as what the city paid for the thing asked about. Leads can overlap (a payee and the "
+        "program that paid it), so they are not added to each other either."
     )
     return "\n".join(lines)
