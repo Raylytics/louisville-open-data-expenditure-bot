@@ -173,7 +173,7 @@ caps every build in this account at 45 (`timeoutInMinutes: 45` on each build
 record; not a Service Quotas item — only an AWS Support case lifts it). The
 22 Sept run took 23.5 min; on 1 Oct the ArcGIS source served pages ~6x
 slower and the sequential CSV pull alone overran the cap, so nothing shipped
-(the alert e-mail is the `lou-refresh-failed` rule). The pull now fetches
+(the alert e-mail is the `lou-refresh-failed` rule). The pull fetches
 pages in a parallel window (`ARCGIS_WORKERS`, default 6, `pull_arcgis.py`)
 and the profile builder reuses KY SOS results newer than 120 days from the
 tracked `data/contractor_profiles.csv` (`--reuse-sos`, `--sos-max-age-days`),
@@ -181,8 +181,16 @@ so a slow day fits. **ArcGIS Online meters the source at 6,000 request units
 per minute** and answers a JSON-level 429 ("Retry after 60 sec") when spent —
 build #5 died on it the moment the source was fast — so the puller also holds
 ~100 pages/min (`ARCGIS_PAGES_PER_MINUTE`, token bucket) and sleeps out any
-429 it still gets. Budget for a run: ~23 min pull + 5 min SOS (0 once the
-blobless-clone buildspec is live) + ~8 min corpus/artifact/deploy/warm.
+429 it still gets. **Since 2026-12-02 the pull asks for the large page**
+(`resultType=standard`, `ARCGIS_RESULT_TYPE`, default `auto`): every Louisville
+layer advertises `standardMaxRecordCount` 32,000 (16,000 on
+`capital_projects`), so the 25 layers are ~90 requests instead of ~2,430 and
+the throttle no longer binds. Measured from the workstation: 2,414,121 rows,
+91 requests, 4.9 min wall, no 429, and every CSV byte-identical to the
+1000-row path. `ARCGIS_RESULT_TYPE=none` restores the 1000-row pages (~23 min)
+if the source stops honouring it. Budget for a run: ~5 min pull + ~8 min
+corpus/artifact/deploy/warm, so the Support case to lift the cap is a last
+resort (owner, 2026-12-02), not a to-do.
 The Lambda image's base comes from `public.ecr.aws/docker/library` (Docker
 Hub 429'd the anonymous pull from CodeBuild, build #4). Re-run by hand:
 `aws codebuild start-build --project-name lou-refresh --profile lou`
