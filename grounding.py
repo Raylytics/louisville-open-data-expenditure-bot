@@ -962,27 +962,40 @@ MAX_LEADS = 8
 LEAD_TERM_MAX_VALUES = 15
 
 
-def thin_name_match(con, sql: str, cfg=None) -> bool:
-    """True when the SQL looks for something by name (=, IN, LIKE or ILIKE
-    on an indexed text column) and those names match at most THIN_PAYMENTS
-    payments in the data: the result, if any, is next to nothing. A name the
-    vocabulary block offered counts like a pattern the model wrote
-    (payee_canonical = 'KFC YUM CENTER CONC' is 2 payments)."""
-    tables = sql_tables(sql)
-    total, patterns = 0, 0
+def thin_name_match(con, sql: str, cfg=None, empty: bool = False) -> bool:
+    """True when the SQL looks for something by name (=, IN, LIKE or ILIKE on
+    a text column of the primary payments table) and those names match at
+    most THIN_PAYMENTS payments: the result, if any, is next to nothing. A
+    name the vocabulary block offered counts like a pattern the model wrote
+    (payee_canonical = 'KFC YUM CENTER CONC' is 2 payments).
+
+    Only payment rows count (roborev 7882): a lookup in salary data or a
+    summary table finds one row per person or payee by design, and must never
+    send a person's name to the leads call. On an empty result each name
+    filter counts on its own, so a broad filter ANDed with a name that matched
+    nothing cannot hide it; otherwise the filters are added up, since ORed
+    patterns that together match plenty are not a thin search."""
+    primary = (getattr(cfg, "data_quality", None) or {}).get("table", "expenditures")
+    if primary not in sql_tables(sql):
+        return False
+    counts = []
     for column, op, literal in sql_literal_filters(sql):
+        indexed = con.execute(
+            f"SELECT COUNT(*) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ?", [primary, column]
+        ).fetchone()[0]
+        if not indexed:
+            continue  # not a column of the payments table the index holds
         test = "val = ?" if op == "=" else "val ILIKE ?"
-        scope, scope_args = _table_scope(con, column, tables)
         row = con.execute(
-            f"SELECT COUNT(*), COALESCE(SUM(n), 0) FROM {VALUE_INDEX_TABLE} WHERE col = ?{scope} AND {test}",
-            [column] + scope_args + [literal],
+            f"SELECT COALESCE(SUM(n), 0) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
+            [primary, column, literal],
         ).fetchone()
-        indexed = con.execute(f"SELECT COUNT(*) FROM {VALUE_INDEX_TABLE} WHERE col = ?{scope}", [column] + scope_args)
-        if not indexed.fetchone()[0]:
-            continue  # a column the index does not hold says nothing either way
-        patterns += 1
-        total += int(row[1] or 0)
-    return patterns > 0 and total <= THIN_PAYMENTS
+        counts.append(int(row[0] or 0))
+    if not counts:
+        return False
+    if empty:
+        return min(counts) <= THIN_PAYMENTS
+    return sum(counts) <= THIN_PAYMENTS
 
 
 def find_leads(con, suggestions: list, cfg=None) -> list:

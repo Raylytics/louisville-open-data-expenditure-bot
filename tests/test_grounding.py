@@ -376,3 +376,26 @@ def test_the_leads_block_marks_every_lead_unconfirmed(con):
     assert "payee_canonical = 'SEAGRAVE FIRE APPARATUS LLC': $1,200,000.00 across 1 payment (" in block
     assert "unconfirmed" in block and "never added to it" in block
     assert g.format_leads([]) == ""
+
+
+def test_only_payment_rows_count_toward_thin(con):
+    """roborev 7882: a lookup in a non-payment table (one salary row per
+    person and year, one row per summary payee) is not a name that found
+    next to nothing, and must never send a person's name to the leads call."""
+    assert not g.thin_name_match(con, "SELECT YTD_Total FROM salary_data WHERE jobTitle = 'Mayor'", _cfg())
+    assert not g.thin_name_match(
+        con, "SELECT YTD_Total FROM salary_data WHERE Employee_Name ILIKE '%greenberg%'", _cfg(), empty=True
+    )
+
+
+def test_a_name_that_matched_nothing_is_not_hidden_by_a_broad_filter(con):
+    """roborev 7882: summing every filter let a broad agency filter hide a
+    name that matched nothing. On an empty result each name filter counts
+    on its own; a year-emptied result with only real names still does not."""
+    both = (
+        "SELECT SUM(extended_amount) FROM expenditures "
+        "WHERE agency_canonical = 'Louisville Fire' AND payee_canonical ILIKE '%zzqx%'"
+    )
+    assert g.thin_name_match(con, both, _cfg(), empty=True)
+    year = "SELECT SUM(extended_amount) FROM expenditures WHERE agency_canonical = 'Louisville Fire' AND fiscal_year = 2031"
+    assert not g.thin_name_match(con, year, _cfg(), empty=True)
