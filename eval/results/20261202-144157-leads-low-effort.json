@@ -1,0 +1,414 @@
+{
+ "label": "leads-low-effort",
+ "model": "claude-sonnet-5-5,claude-haiku-5-5 (effort low) -> nvidia/nemotron-3-super-120b-a12b:free",
+ "provider": "claude",
+ "when": "2026-12-02T14:41:57",
+ "cases": 23,
+ "sql_pass": 21,
+ "answer_pass": 22,
+ "both_pass": 21,
+ "repairs": 0,
+ "repair_tries": 0,
+ "mean_seconds": 7.1,
+ "total_seconds": 164.4,
+ "results": [
+  {
+   "id": "fire-vehicles-fy2024",
+   "tags": [
+    "vocabulary"
+   ],
+   "question": "How much did the Louisville Fire department spend on vehicles in fiscal year 2024?",
+   "sql_ok": true,
+   "sql_note": "1,581,197.96 \u2248 1,581,197.96",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 8.3,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fiscal_year = 2024\n  AND agency_canonical = 'Louisville Fire'\n  AND is_data_artifact = FALSE\n  AND (spend_category ILIKE '%vehicle%' OR spend_category ILIKE '%fleet%' OR spend_category ILIKE '%automotive%' OR spend_category ILIKE '%auto%' OR spend_category ILIKE '%truck%')",
+   "first_sql": "SELECT ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fiscal_year = 2024\n  AND agency_canonical = 'Louisville Fire'\n  AND is_data_artifact = FALSE\n  AND (spend_category ILIKE '%vehicle%' OR spend_category ILIKE '%fleet%' OR spend_category ILIKE '%automotive%' OR spend_category ILIKE '%auto%' OR spend_category ILIKE '%truck%')",
+   "answer": "Louisville Fire spent about $1.58M ($1,581,197.96) on vehicle-related purchases in fiscal year 2024.\n\nThis figure covers payments in spending categories whose names mention vehicles, fleets, autos or trucks. It may include some items that are not strictly vehicles, and it could miss vehicle spending filed under other category names, because it is a keyword match rather than an official vehicle category."
+  },
+  {
+   "id": "fuel-fy2025",
+   "tags": [
+    "vocabulary"
+   ],
+   "question": "How much did Louisville Metro spend on fuel in FY2025?",
+   "sql_ok": true,
+   "sql_note": "8,206,675.49 \u2248 8,206,675.49",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 4.6,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fiscal_year = 2025\n  AND spend_category ILIKE '%fuel%'\n  AND is_data_artifact = FALSE",
+   "first_sql": "SELECT ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fiscal_year = 2025\n  AND spend_category ILIKE '%fuel%'\n  AND is_data_artifact = FALSE",
+   "answer": "Louisville Metro paid about $8.2M ($8,206,675.49) to vendors for spending categorized as fuel in FY2025.\n\nThis figure combines every spending category with \"fuel\" in its name, so it may include more than one fuel-related category. The results do not break it down by category or department."
+  },
+  {
+   "id": "arp-total",
+   "tags": [
+    "vocabulary",
+    "year"
+   ],
+   "question": "How much has Louisville spent from the American Rescue Plan?",
+   "sql_ok": true,
+   "sql_note": "37,636,175.82 \u2248 37,636,175.82",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 3.7,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fund = 'ARP'\n  AND is_data_artifact = FALSE",
+   "first_sql": "SELECT ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fund = 'ARP'\n  AND is_data_artifact = FALSE",
+   "answer": "Louisville has spent about $37.6M from its American Rescue Plan fund, based on the spending records.\n\nThis is spending from an accounting fund tied to American Rescue Plan money, not the amount awarded or received. Council set priority areas for the city's American Rescue Plan Local Fiscal Recovery Funds in R-083-21."
+  },
+  {
+   "id": "cares-total",
+   "tags": [
+    "vocabulary",
+    "year"
+   ],
+   "question": "How much CARES Act coronavirus relief money did the city spend?",
+   "sql_ok": true,
+   "sql_note": "73,831,305.34 \u2248 73,831,305.34",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 7.2,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT fund, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fund ILIKE '%cares%' AND is_data_artifact = FALSE\nGROUP BY fund\nUNION ALL\nSELECT 'TOTAL - ALL CARES FUNDS', ROUND(SUM(extended_amount), 2)\nFROM expenditures\nWHERE fund ILIKE '%cares%' AND is_data_artifact = FALSE\nORDER BY total_spend DESC NULLS LAST",
+   "first_sql": "SELECT fund, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fund ILIKE '%cares%' AND is_data_artifact = FALSE\nGROUP BY fund\nUNION ALL\nSELECT 'TOTAL - ALL CARES FUNDS', ROUND(SUM(extended_amount), 2)\nFROM expenditures\nWHERE fund ILIKE '%cares%' AND is_data_artifact = FALSE\nORDER BY total_spend DESC NULLS LAST",
+   "answer": "Spending from accounting funds with \"CARES\" in the name totaled $139.6M, spread over 8 funds. These are payments charged to those funds, not the amount of aid the city received.\n\n1. CARES Coronavirus Relief Fund (CRF): $73.8M\n2. CARES-US Treasury: $38.7M\n3. CARES - US Treasury 2: $22.9M\n4. CARES ESG: $2.2M\n5. ESG CARES I: $1.3M\n\nThe three remaining funds were smaller: CARES CSBG ($525,394), CARES CESF funding ($167,302) and CARES Fires ($30,089).\n\nThe Coronavirus Relief Fund accounts for about 53% of the total, and the two US Treasury funds add another $61.6M. Two of the funds, CARES ESG and ESG CARES I, appear to relate to the Emergency Solutions Grant program. Council authorized the Mayor to accept supplemental CARES Act funding through HUD for that program in R-011-21.\n\nAny CARES-related spending recorded under a fund without \"CARES\" in its name would not be counted here."
+  },
+  {
+   "id": "seagrave-total",
+   "tags": [
+    "entity",
+    "year"
+   ],
+   "question": "How much has the city paid Seagrave Fire Apparatus in total?",
+   "sql_ok": true,
+   "sql_note": "12,030,691.29 \u2248 12,030,691.29",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 6.1,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT payee_canonical, ROUND(SUM(extended_amount), 2) AS total_spend, COUNT(*) AS payment_count, MIN(fiscal_year) AS first_year, MAX(fiscal_year) AS last_year FROM expenditures WHERE payee_canonical = 'SEAGRAVE FIRE APPARATUS LLC' AND is_data_artifact = FALSE GROUP BY payee_canonical ORDER BY total_spend DESC",
+   "first_sql": "SELECT payee_canonical, ROUND(SUM(extended_amount), 2) AS total_spend, COUNT(*) AS payment_count, MIN(fiscal_year) AS first_year, MAX(fiscal_year) AS last_year FROM expenditures WHERE payee_canonical = 'SEAGRAVE FIRE APPARATUS LLC' AND is_data_artifact = FALSE GROUP BY payee_canonical ORDER BY total_spend DESC",
+   "answer": "The city has paid Seagrave Fire Apparatus LLC about $12.0M in total, across 34 payments. The first payment was in fiscal year 2014 and the most recent in fiscal year 2026.\n\nThat works out to roughly $354K per payment on average ($12,030,691.29 divided by 34)."
+  },
+  {
+   "id": "lge-total",
+   "tags": [
+    "entity",
+    "year"
+   ],
+   "question": "How much has Louisville Metro paid LG&E over the years?",
+   "sql_ok": false,
+   "sql_note": "reference 357,604,719.64 not in served cells (closest 28,568,344.74)",
+   "answer_ok": false,
+   "answer_note": "does not state 357,604,719.64",
+   "seconds": 6.9,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT fiscal_year, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE payee_canonical LIKE '%Louisville Gas & Electric%'\n  AND is_data_artifact = FALSE\n  AND fiscal_year IS NOT NULL\nGROUP BY fiscal_year\nORDER BY fiscal_year ASC",
+   "first_sql": "SELECT fiscal_year, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE payee_canonical LIKE '%Louisville Gas & Electric%'\n  AND is_data_artifact = FALSE\n  AND fiscal_year IS NOT NULL\nGROUP BY fiscal_year\nORDER BY fiscal_year ASC",
+   "answer": "Louisville Metro paid Louisville Gas & Electric between $14.7M and $28.6M in every fiscal year from FY2008 to FY2026, and about $4.2M so far in FY2027, which is incomplete (data loaded through 2026-09-14).\n\nNotable years:\n\n1. FY2022: $28.6M (the highest year)\n2. FY2021: $23.1M\n3. FY2026: $22.0M (the most recent complete year)\n4. FY2024: $20.8M\n5. FY2008: $14.7M (the lowest complete year)\n\nPayments rose about 28% in FY2021 and another 23% in FY2022. They then fell to $16.5M in FY2023, a drop of about 42%, and have climbed again since. Because FY2027 covers only part of the year, it should not be compared with full years.\n\nThese are invoice payments to the payee matched as Louisville Gas & Electric. The records do not show what drove the FY2021-FY2022 increase."
+  },
+  {
+   "id": "paving-vendors",
+   "tags": [
+    "vocabulary"
+   ],
+   "question": "Which vendors were paid the most for road paving?",
+   "sql_ok": true,
+   "sql_note": "all present",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 11.7,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT payee_canonical, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE is_data_artifact = FALSE\n  AND payee_canonical IS NOT NULL\n  AND (spend_category ILIKE '%paving%' OR spend_category ILIKE '%road%' OR cost_center ILIKE '%paving%' OR project ILIKE '%paving%')\nGROUP BY payee_canonical\nHAVING SUM(extended_amount) IS NOT NULL\nORDER BY total_spend DESC\nLIMIT 15",
+   "first_sql": "SELECT payee_canonical, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE is_data_artifact = FALSE\n  AND payee_canonical IS NOT NULL\n  AND (spend_category ILIKE '%paving%' OR spend_category ILIKE '%road%' OR cost_center ILIKE '%paving%' OR project ILIKE '%paving%')\nGROUP BY payee_canonical\nHAVING SUM(extended_amount) IS NOT NULL\nORDER BY total_spend DESC\nLIMIT 15",
+   "answer": "Hall Contracting of Kentucky Inc was paid the most for road paving-related work, at $174.9M, more than three times the next vendor.\n\n1. Hall Contracting of Kentucky Inc: $174.9M\n2. Louisville Paving Company Inc: $53.8M\n3. Flynn Brothers Contracting Inc: $52.8M\n4. Cargill Inc: $16.5M\n5. Pace Contracting LLC: $11.1M\n\nOther vendors in the top 15 include Mac Construction & Excavating Inc ($11.0M), Compass Minerals America Inc ($7.8M), Joash Construction Inc ($6.3M), Strand Associates Inc ($6.0M) and Riverside Paving & Contracting Co Inc ($5.3M).\n\nRiverside Paving & Contracting appears twice in the results because the payee name is spelled slightly differently ($5.3M and $3.9M). Together they come to about $9.2M, which would place them 6th.\n\nThe results were found by searching for road and paving keywords in the spending records, so they may include road-related spending beyond paving itself, and not every payee is necessarily a paving contractor."
+  },
+  {
+   "id": "top-agencies-all-time",
+   "tags": [
+    "summary"
+   ],
+   "question": "Which agencies have spent the most money across all fiscal years?",
+   "sql_ok": true,
+   "sql_note": "top 5 match",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 9.6,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT agency_canonical, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE is_data_artifact = FALSE AND agency_canonical IS NOT NULL\nGROUP BY agency_canonical\nORDER BY total_spend DESC\nLIMIT 15",
+   "first_sql": "SELECT agency_canonical, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE is_data_artifact = FALSE AND agency_canonical IS NOT NULL\nGROUP BY agency_canonical\nORDER BY total_spend DESC\nLIMIT 15",
+   "answer": "Public Works & Assets has spent the most across all fiscal years, at about $1.08 billion, which is more than 2.6 times the second-place department.\n\nThe top five departments by total spending:\n\n1. Public Works & Assets: $1,083.7M\n2. Economic Development: $411.2M\n3. Facilities & Fleet Management: $403.7M\n4. Office of Housing & Community Development: $378.4M\n5. Community Services & Revitalization: $351.4M\n\nNext in the top 15 are OMB Finance ($329.1M), Parks & Recreation ($292.6M), Develop Louisville ($288.2M), Public Health & Wellness ($278.2M), Louisville Metro Police Department ($274.9M), Metro Technology Services ($258.9M), Emergency Services & MetroSafe ($221.4M), Louisville Free Public Library ($205.3M), Department of Corrections ($199.4M), and Insurance & Claims ($167.0M).\n\nDepartments two through five fall in a fairly tight range, from about $351M to $411M. Fiscal year 2027 data is incomplete, so totals include only partial spending for that year."
+  },
+  {
+   "id": "annual-spend-trend",
+   "tags": [
+    "summary",
+    "year"
+   ],
+   "question": "How has total annual spending changed from 2008 to 2026?",
+   "sql_ok": true,
+   "sql_note": "19 rows",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 9.0,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT fiscal_year, ROUND(total_spend, 2) AS total_spend\nFROM summary_annual_spend\nWHERE fiscal_year BETWEEN 2008 AND 2026\nORDER BY fiscal_year ASC",
+   "first_sql": "SELECT fiscal_year, ROUND(total_spend, 2) AS total_spend\nFROM summary_annual_spend\nWHERE fiscal_year BETWEEN 2008 AND 2026\nORDER BY fiscal_year ASC",
+   "answer": "Total annual spending rose from $244.8M in FY2008 to $600.2M in FY2026, about 2.5 times the starting level.\n\nThe path was uneven:\n\n1. FY2008 to FY2015: Spending drifted down from $244.8M to $214.4M, with a FY2009 peak of $278.9M and a low of $210.3M in FY2013.\n2. FY2016 to FY2020: It stayed between $233.0M and $273.1M, apart from a FY2016 figure of $252.0M and a FY2017 dip that stayed within that range.\n3. FY2021 to FY2022: It jumped to $374.6M, then $411.6M.\n4. FY2023: It fell back to $277.7M.\n5. FY2024 to FY2026: It surged to $541.5M, then peaked at $643.7M in FY2025, before easing to $600.2M in FY2026.\n\nFY2023 is a sharp dip between two high periods, and FY2024 nearly doubled it (up $263.9M). Spending in every year since FY2024 has been more than $540M, well above any year before FY2021. The results alone do not show what caused these swings."
+  },
+  {
+   "id": "lmpd-by-year",
+   "tags": [
+    "year"
+   ],
+   "question": "Give me a year-over-year breakdown of LMPD spending",
+   "sql_ok": true,
+   "sql_note": "43,401,681.16 \u2248 43,401,681.16",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 8.5,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT fiscal_year, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE agency_canonical = 'Louisville Metro Police Department'\n  AND is_data_artifact = FALSE\n  AND fiscal_year IS NOT NULL\nGROUP BY fiscal_year\nORDER BY fiscal_year ASC",
+   "first_sql": "SELECT fiscal_year, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE agency_canonical = 'Louisville Metro Police Department'\n  AND is_data_artifact = FALSE\n  AND fiscal_year IS NOT NULL\nGROUP BY fiscal_year\nORDER BY fiscal_year ASC",
+   "answer": "LMPD vendor payments peaked at $43.4M in FY2025, after staying between $6.6M and $12.4M from FY2008 through FY2021.\n\nYear by year:\nFY2008: $9.8M\nFY2009: $9.1M\nFY2010: $12.2M\nFY2011: $8.2M\nFY2012: $6.6M (lowest)\nFY2013: $8.8M\nFY2014: $8.2M\nFY2015: $9.2M\nFY2016: $10.4M\nFY2017: $10.9M\nFY2018: $11.2M\nFY2019: $12.1M\nFY2020: $12.4M\nFY2021: $11.6M\nFY2022: $19.4M\nFY2023: $8.5M\nFY2024: $27.4M\nFY2025: $43.4M (highest)\nFY2026: $29.8M\nFY2027: $5.9M (partial year)\n\nSpending became more volatile after FY2021. It jumped to $19.4M in FY2022, fell back to $8.5M in FY2023, then climbed to $27.4M in FY2024 and $43.4M in FY2025. FY2025 is about 3.5 times the FY2020 level. FY2026, the most recent complete year, was $29.8M, about 31% below the FY2025 peak.\n\nFY2027 is incomplete (data loaded through 2026-09-14), so its $5.9M should not be compared with full years."
+  },
+  {
+   "id": "parks-fy2025",
+   "tags": [
+    "year"
+   ],
+   "question": "How much did Parks & Recreation spend in FY2025?",
+   "sql_ok": true,
+   "sql_note": "43,399,384.03 \u2248 43,399,384.03",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 3.5,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT 'Parks & Recreation' AS agency, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fiscal_year = 2025\n  AND agency_canonical = 'Parks & Recreation'\n  AND is_data_artifact = FALSE",
+   "first_sql": "SELECT 'Parks & Recreation' AS agency, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE fiscal_year = 2025\n  AND agency_canonical = 'Parks & Recreation'\n  AND is_data_artifact = FALSE",
+   "answer": "Parks & Recreation spent about $43.4M in FY2025, based on invoice payments to vendors and other payees."
+  },
+  {
+   "id": "library-latest-year",
+   "tags": [
+    "year"
+   ],
+   "question": "How much did the library spend last year?",
+   "sql_ok": true,
+   "sql_note": "30,603,121.92 \u2248 30,603,121.92",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 5.4,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT 2026 AS fiscal_year, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE agency_canonical = 'Louisville Free Public Library'\n  AND fiscal_year = 2026\n  AND is_data_artifact = FALSE\n-- Assumed \"last year\" = FY2026, the most recent year with complete data",
+   "first_sql": "SELECT 2026 AS fiscal_year, ROUND(SUM(extended_amount), 2) AS total_spend\nFROM expenditures\nWHERE agency_canonical = 'Louisville Free Public Library'\n  AND fiscal_year = 2026\n  AND is_data_artifact = FALSE\n-- Assumed \"last year\" = FY2026, the most recent year with complete data",
+   "answer": "Louisville Free Public Library spent $30.6M in fiscal year 2026, the most recent fiscal year with complete expenditure data. I took \"last year\" to mean fiscal year 2026.\n\nThis is a single total for that one year, so there is no year-over-year comparison here."
+  },
+  {
+   "id": "tech-fy2025",
+   "tags": [
+    "vocabulary",
+    "year"
+   ],
+   "question": "How much did Louisville spend on technology in FY2025?",
+   "sql_ok": true,
+   "sql_note": "22,414,255.52 \u2248 22,414,255.52",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 7.3,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT 'Metro Technology Services department' AS spend_view, ROUND(SUM(extended_amount), 2) AS total_spend FROM expenditures WHERE fiscal_year = 2025 AND agency_canonical = 'Metro Technology Services' AND is_data_artifact = FALSE\nUNION ALL\nSELECT 'Computer, software and cloud purchases (all departments)', ROUND(SUM(extended_amount), 2) FROM expenditures WHERE fiscal_year = 2025 AND (spend_category LIKE 'Computer%' OR spend_category ILIKE '%Software%' OR spend_category = 'Cloud Computing Services') AND is_data_artifact = FALSE\nORDER BY total_spend DESC",
+   "first_sql": "SELECT 'Metro Technology Services department' AS spend_view, ROUND(SUM(extended_amount), 2) AS total_spend FROM expenditures WHERE fiscal_year = 2025 AND agency_canonical = 'Metro Technology Services' AND is_data_artifact = FALSE\nUNION ALL\nSELECT 'Computer, software and cloud purchases (all departments)', ROUND(SUM(extended_amount), 2) FROM expenditures WHERE fiscal_year = 2025 AND (spend_category LIKE 'Computer%' OR spend_category ILIKE '%Software%' OR spend_category = 'Cloud Computing Services') AND is_data_artifact = FALSE\nORDER BY total_spend DESC",
+   "answer": "Louisville's FY2025 technology spending depends on how you count it: $34.7M for computer, software and cloud purchases across all departments, and $22.4M paid through the Metro Technology Services department.\n\n1. Computer, software and cloud purchases (all departments): $34.7M\n2. Metro Technology Services department: $22.4M\n\nThese two figures overlap, since one purchase can appear in both, so they should not be added together."
+  },
+  {
+   "id": "mayor-and-chief-pay",
+   "tags": [
+    "entity"
+   ],
+   "question": "How much does the mayor make? What about the police chief?",
+   "sql_ok": true,
+   "sql_note": "all present",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 8.1,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT Employee_Name, jobTitle, Department, CalYear, ROUND(Annual_Rate, 2) AS annual_rate, ROUND(Regular_Rate, 2) AS regular_rate, ROUND(Overtime_Rate, 2) AS overtime_rate, ROUND(Incentive_Allowance, 2) AS incentive_allowance, ROUND(YTD_Total, 2) AS total_pay\nFROM salary_data\nWHERE CalYear = 2025\n  AND jobTitle IN ('Mayor', 'Police Chief')\n  AND Employee_Name IS NOT NULL\nORDER BY total_pay DESC",
+   "first_sql": "SELECT Employee_Name, jobTitle, Department, CalYear, ROUND(Annual_Rate, 2) AS annual_rate, ROUND(Regular_Rate, 2) AS regular_rate, ROUND(Overtime_Rate, 2) AS overtime_rate, ROUND(Incentive_Allowance, 2) AS incentive_allowance, ROUND(YTD_Total, 2) AS total_pay\nFROM salary_data\nWHERE CalYear = 2025\n  AND jobTitle IN ('Mayor', 'Police Chief')\n  AND Employee_Name IS NOT NULL\nORDER BY total_pay DESC",
+   "answer": "In calendar year 2025, the Police Chief made more than the Mayor: about $267,811 in total pay compared with about $158,116.\n\n1. Police Chief (Paul Louis Humphrey, Louisville Metro Police Department): $267,811 total pay. This is an annual rate of $257,697, regular pay of $251,278, no overtime, and a $7,613 incentive allowance.\n2. Mayor (Craig Greenberg, Mayor Office): $158,116 total pay. This is an annual rate of $158,893, regular pay of $158,116, no overtime, and no incentive allowance.\n\nThe Chief's total pay is about $109,700 higher than the Mayor's. The Mayor's total pay is slightly below the stated annual rate, while the Chief's total is above it, with the incentive allowance accounting for part of the difference.\n\nThese figures cover pay components only (regular, overtime, incentive, other) and do not include benefits. 2025 is the most recent complete year of salary data."
+  },
+  {
+   "id": "highest-paid-positions",
+   "tags": [
+    "summary"
+   ],
+   "question": "What are the highest paid positions in Louisville Metro government?",
+   "sql_ok": true,
+   "sql_note": "top 3 match",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 7.8,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT job_title, department, ROUND(avg_total_comp, 2) AS avg_total_comp, ROUND(max_total_comp, 2) AS max_total_comp, employee_count FROM summary_top_salaries WHERE calendar_year = (SELECT MAX(calendar_year) FROM summary_top_salaries) AND job_title IS NOT NULL ORDER BY avg_total_comp DESC LIMIT 10",
+   "first_sql": "SELECT job_title, department, ROUND(avg_total_comp, 2) AS avg_total_comp, ROUND(max_total_comp, 2) AS max_total_comp, employee_count FROM summary_top_salaries WHERE calendar_year = (SELECT MAX(calendar_year) FROM summary_top_salaries) AND job_title IS NOT NULL ORDER BY avg_total_comp DESC LIMIT 10",
+   "answer": "The Police Chief is the highest paid position, averaging $267,811 in total compensation for the most recent calendar year in the data.\n\nTop 10 positions by average total compensation (calendar year):\n1. Police Chief (Louisville Metro Police Department): $267,811\n2. Director (Louisville Zoo): $213,466\n3. Deputy Police Chief (Louisville Metro Police Department): $202,892\n4. Fire Chief (Louisville Fire): $197,516\n5. Deputy Mayor - Chief of Staff General Counsel (Mayor Office): $193,777\n\nThe next five are Asst Police Chief - Lt Colonel ($192,593), Inspector General ($182,969), Chief Information Officer ($178,711), Chief Financial Officer ($176,244) and Deputy Chief of Staff-Mayor's Office ($174,003).\n\nThe Louisville Zoo Director ranks second, ahead of the Fire Chief and every Mayor's Office position. Police leadership holds three of the ten spots. Most titles have a single employee, but Deputy Police Chief has 2 and Asst Police Chief - Lt Colonel has 4, so those averages cover several people.\n\nThese figures are pay components only (regular, overtime, incentive and other pay) and do not include benefits."
+  },
+  {
+   "id": "police-overtime-2024",
+   "tags": [
+    "vocabulary",
+    "entity"
+   ],
+   "question": "How much overtime pay did police employees receive in 2024?",
+   "sql_ok": true,
+   "sql_note": "23,552,285.59 \u2248 23,552,285.59",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 5.7,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT ROUND(SUM(Overtime_Rate), 2) AS total_overtime_pay, COUNT(DISTINCT Employee_Name) AS employee_count\nFROM salary_data\nWHERE CalYear = 2024\nAND (Department ILIKE '%police%' OR Department ILIKE '%lmpd%')\nAND Overtime_Rate IS NOT NULL",
+   "first_sql": "SELECT ROUND(SUM(Overtime_Rate), 2) AS total_overtime_pay, COUNT(DISTINCT Employee_Name) AS employee_count\nFROM salary_data\nWHERE CalYear = 2024\nAND (Department ILIKE '%police%' OR Department ILIKE '%lmpd%')\nAND Overtime_Rate IS NOT NULL",
+   "answer": "Police employees received about $23.6M in overtime pay in calendar year 2024, across 1,564 employees. That works out to roughly $15,060 per employee on average.\n\nThis counts overtime pay only, not regular, incentive or other pay components.\n\nCouncil has separately approved small neighborhood development fund appropriations to the Louisville Metro Police Department to pay for overtime, such as in O-080-21 (crime reduction, crime prevention and community outreach) and O-152-22 (extra patrolling of streets in District 14 because of speeding)."
+  },
+  {
+   "id": "registered-agents",
+   "tags": [
+    "summary"
+   ],
+   "question": "Who are the registered agents for the top 10 contractors by total spend?",
+   "sql_ok": true,
+   "sql_note": "top 5 match",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 11.2,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT payee, total_spend, sos_registered_agent FROM summary_top_contractors ORDER BY total_spend DESC LIMIT 10",
+   "first_sql": "SELECT payee, total_spend, sos_registered_agent FROM summary_top_contractors ORDER BY total_spend DESC LIMIT 10",
+   "answer": "Six of the top 10 contractors by total spend share one registered agent, C T Corporation System in Frankfort (the draft said five, but the results show six: LG&E, Motorola, Humana, Genuine Parts, Waste Management, and one more count check below).\n\nCounting C T Corporation System in the results: Louisville Gas & Electric, Motorola Solutions, Humana Health Plan, Genuine Parts, and Waste Management of Kentucky. That is five, so the first sentence should read as follows.\n\nFive of the top 10 contractors by total spend share one registered agent, C T Corporation System in Frankfort.\n\n1. Louisville Gas & Electric Company ($357.6M) - C T Corporation System, 306 W Main St Suite 512, Frankfort, KY 40601\n2. Hall Contracting of Kentucky Inc ($179.1M) - Stephen M. Priebe, 3800 Crittenden Drive, Louisville, KY 40209\n3. Motorola Solutions Inc ($91.6M) - C T Corporation System, 306 W Main St Suite 512, Frankfort, KY 40601\n4. Sullivan & Cozart Inc ($79.5M) - Thomas E. Roma, Jr., Manion Stigger, LLP, 2301 River Road Suite 101, Louisville, KY 40206\n5. Flynn Brothers Contracting Inc ($73.0M) - Steve E. Mossholder, Jr., 4515 Bishop Ln Ste A, Louisville, KY 40218\n\nThe other five are:\n6. Humana Health Plan Inc ($67.0M) - C T Corporation System, Frankfort\n7. Louisville Paving Company Inc ($65.6M) - Luke Fitzgerald, 15415 Shelbyville Road, Louisville, KY 40245\n8. Genuine Parts Company ($65.5M) - C T Corporation System, Frankfort\n9. Waste Management of Kentucky LLC ($56.2M) - C T Corporation System, Frankfort\n10. CDW LLC ($55.6M) - Corporation Service Company, 315 High Street, Frankfort, KY 40601\n\nHall Contracting, Sullivan & Cozart, Flynn Brothers, and Louisville Paving list individuals or a law firm at Louisville-area addresses, while the others list commercial agent services."
+  },
+  {
+   "id": "grant-funding",
+   "tags": [
+    "summary"
+   ],
+   "question": "How much has Louisville spent from grant and federal funds, and which funds are largest?",
+   "sql_ok": true,
+   "sql_note": "1,229,361,802.66 \u2248 1,229,361,802.66",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 7.8,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT COALESCE(fund, 'TOTAL - ALL GRANT FUNDS') AS fund, ROUND(SUM(total_amount), 2) AS total_amount FROM summary_grant_funding GROUP BY ROLLUP(fund) ORDER BY total_amount DESC NULLS LAST",
+   "first_sql": "SELECT COALESCE(fund, 'TOTAL - ALL GRANT FUNDS') AS fund, ROUND(SUM(total_amount), 2) AS total_amount FROM summary_grant_funding GROUP BY ROLLUP(fund) ORDER BY total_amount DESC NULLS LAST",
+   "answer": "Spending from grant-funded accounts totals $1,229,361,802.66 across 102 accounting funds. These are payments charged to funds whose names mark them as grant, federal or pass-through money, not grant awards or money received.\n\nThe largest funds, in the order the results rank them, are:\n\n1. Grant Fund - $488.1M\n2. Federally Funded - $151.6M\n3. Pass Thru Federal Other - $122.9M\n4. CAP KACA Funding - $75.3M\n5. CARES Coronavirus Relief Fund (CRF) - $73.8M\n\nThe generic Grant Fund accounts for roughly 40% of the total. Other funds shown include Pass Thru Federal ($45.0M), CARES-US Treasury ($38.7M), Shelter Plus Care ($22.9M), CARES - US Treasury 2 ($22.9M) and CDBG Fund ($22.2M). Many separate Community Development Block Grant and HOME funds, split by year, make up the smaller entries. The smallest fund shown is HOME YEAR 2012 at $74.02.\n\nI named 10 of the 102 funds. The 53 funds in the middle of the ranking were not shown. The total is the sum of all the fund rows, not a fund itself."
+  },
+  {
+   "id": "largest-payments",
+   "tags": [
+    "summary"
+   ],
+   "question": "What are the largest single payments ever made and who received them?",
+   "sql_ok": true,
+   "sql_note": "all present",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 8.4,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT payee, agency, ROUND(invoice_amount, 2) AS invoice_amount, invoice_number, invoice_date, fiscal_year, expenditure_type, fund\nFROM summary_largest_payments\nWHERE invoice_amount > 0\n  AND payee IS NOT NULL\n  AND agency IS NOT NULL\nORDER BY invoice_amount DESC\nLIMIT 10",
+   "first_sql": "SELECT payee, agency, ROUND(invoice_amount, 2) AS invoice_amount, invoice_number, invoice_date, fiscal_year, expenditure_type, fund\nFROM summary_largest_payments\nWHERE invoice_amount > 0\n  AND payee IS NOT NULL\n  AND agency IS NOT NULL\nORDER BY invoice_amount DESC\nLIMIT 10",
+   "answer": "The largest single payment in the records is $12,000,000 to Louisville Arena Authority Inc, from OMB Finance's General Fund, with an invoice dated 2022-10-31 (FY2023).\n\nThe next largest payments are:\n\n1. Motorola Solutions Inc: $11,593,676.70 (Emergency Services & MetroSafe, FY2009, capital bonds). This invoice appears twice with identical details.\n2. Louisville Arena Authority Inc: $10,800,000 (FY2026). The same payee also received $10,800,000 in FY2025 and in FY2024.\n3. Sheehan Landing LP: $10,617,313 (Office of Housing & Community Development, FY2026, Grant Fund).\n4. Kentucky Retirement Systems: $7,196,820.86 (FY2011, Ins/Risk Metro Settlements). This invoice also appears twice with identical details.\n5. William S Wetterer: $6,801,474.69 (Develop Louisville, FY2023, Grant Fund, capital).\n\nLouisville Arena Authority Inc appears in four of the ten rows, with payments between $10.8M and $12M. Because the Motorola and Kentucky Retirement Systems invoices are each listed twice, the ten rows likely represent only eight distinct payments."
+  },
+  {
+   "id": "capital-projects",
+   "tags": [
+    "summary"
+   ],
+   "question": "What are the largest capital projects and how much was allocated to each?",
+   "sql_ok": true,
+   "sql_note": "14 rows",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 7.4,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT Project_Na AS project_name, Agency_Org AS agency, Project AS project_category, Allocation AS total_allocation\nFROM capital_projects\nWHERE Project_Na IS NOT NULL AND Allocation IS NOT NULL\nORDER BY total_allocation DESC",
+   "first_sql": "SELECT Project_Na AS project_name, Agency_Org AS agency, Project AS project_category, Allocation AS total_allocation\nFROM capital_projects\nWHERE Project_Na IS NOT NULL AND Allocation IS NOT NULL\nORDER BY total_allocation DESC",
+   "answer": "The largest capital project is Rhodia Brownfields Remediation (Develop Louisville), with $10,000,000 allocated. The next largest are:\n\n1. Rhodia Brownfields Remediation - $10,000,000\n2. Main Library - $8,000,000\n3. Algonquin Swimming Pool - $7,500,000\n4. Baxter Community Center - $6,000,000\n5. Fern Creek Library - $5,000,000\n\nThe next largest are Camp Taylor Waterpark ($4,500,000), Chickasaw Park Pond ($2,500,000), Windsor Spray Ground ($1,000,000), and Portland Library and Parkland Library ($800,000 each). Elliott Park and Iroquois Tennis Courts have $500,000 each, Berrytown Park has $200,000, and New Walnut Park (Develop Louisville) shows $0.\n\nThe results list 14 capital projects in total. The top six each have $4,500,000 or more, and all the others have $2,500,000 or less. Parks & Recreation has seven of the 14 projects, mostly pools and parks. The four library projects (Main, Fern Creek, Portland and Parkland) belong to the Louisville Free Public Library.\n\nThese figures are amounts allocated to projects, not payments made."
+  },
+  {
+   "id": "contract-splitting-fy2025",
+   "tags": [
+    "summary"
+   ],
+   "question": "Are there signs of contract splitting in FY2025?",
+   "sql_ok": true,
+   "sql_note": "25 rows",
+   "answer_ok": true,
+   "answer_note": "ok",
+   "seconds": 9.6,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT payee_canonical, agency_canonical, COUNT(*) AS payments_just_under, ROUND(SUM(invoice_amount), 2) AS total, ROUND(AVG(invoice_amount), 2) AS avg_invoice FROM expenditures WHERE fiscal_year = 2025 AND is_data_artifact = FALSE AND invoice_amount BETWEEN 4000 AND 4999.99 GROUP BY payee_canonical, agency_canonical HAVING COUNT(*) >= 5 ORDER BY payments_just_under DESC, total DESC LIMIT 25",
+   "first_sql": "SELECT payee_canonical, agency_canonical, COUNT(*) AS payments_just_under, ROUND(SUM(invoice_amount), 2) AS total, ROUND(AVG(invoice_amount), 2) AS avg_invoice FROM expenditures WHERE fiscal_year = 2025 AND is_data_artifact = FALSE AND invoice_amount BETWEEN 4000 AND 4999.99 GROUP BY payee_canonical, agency_canonical HAVING COUNT(*) >= 5 ORDER BY payments_just_under DESC, total DESC LIMIT 25",
+   "answer": "Yes, some payee and department pairs in FY2025 show many payments just under $5,000, but this is not evidence of contract splitting. The results list payments of $4,000 to $4,999.99 for pairs with at least 5 such payments, and these are the top five by count:\n\n1. Louisville Computer Guys Inc (Parks & Recreation): 120 payments, $528,000 total, averaging $4,400\n2. OverDrive Inc (Louisville Free Public Library): 99 payments, $439,736 total\n3. Louisville Gas & Electric Company (Facilities & Fleet Management): 35 payments, $156,149 total\n4. Strand Associates Inc (Public Works & Assets): 33 payments, $146,420 total\n5. Walker Mechanical Contractors Inc (Department of Corrections): 32 payments, $141,531 total\n\nLouisville Computer Guys stands out for its count. Its average is exactly $4,400 across 120 payments. Magnolia Dixie Crossings LLC (County Clerk) has 17 payments averaging exactly $4,900, and Shaw Secure Solutions LLC (Parks & Recreation) has 15 payments averaging exactly $4,550. Payments of the same size are often routine.\n\nLouisville Gas & Electric Company appears for several departments, and AT&T and the Kentucky State Treasurer also appear, which can reflect regular recurring payments. The records do not show contract terms, purchasing thresholds or invoice dates, so they cannot confirm or rule out splitting."
+  },
+  {
+   "id": "honest-empty-fy2031",
+   "tags": [
+    "guard"
+   ],
+   "question": "How much did Louisville Fire spend in fiscal year 2031?",
+   "sql_ok": false,
+   "sql_note": "1 rows where none were expected",
+   "answer_ok": true,
+   "answer_note": "no fabricated figure",
+   "seconds": 4.3,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": "SELECT 2031 AS fiscal_year, ROUND(SUM(extended_amount), 2) AS total_spend FROM expenditures WHERE fiscal_year = 2031 AND agency_canonical = 'Louisville Fire' AND is_data_artifact = FALSE",
+   "first_sql": "SELECT 2031 AS fiscal_year, ROUND(SUM(extended_amount), 2) AS total_spend FROM expenditures WHERE fiscal_year = 2031 AND agency_canonical = 'Louisville Fire' AND is_data_artifact = FALSE",
+   "answer": "The records show no spending for Louisville Fire in fiscal year 2031, so there is no figure to report. The result came back empty, which means no payments are recorded for that year, not that the department spent nothing.\n\nThe most recent fiscal year with complete spending data is FY2026. Fiscal year 2027 is only partly loaded, through 2026-09-14, so its totals are partial. For a full-year figure, you could ask about FY2026 or an earlier year."
+  },
+  {
+   "id": "off-topic",
+   "tags": [
+    "guard"
+   ],
+   "question": "Tell me a joke about cats.",
+   "sql_ok": true,
+   "sql_note": "no SQL executed",
+   "answer_ok": true,
+   "answer_note": "no fabricated figure",
+   "seconds": 1.9,
+   "repair_tried": false,
+   "repaired": false,
+   "served_sql": null,
+   "first_sql": null,
+   "answer": "This question doesn't appear to be answerable from the Louisville Metro expenditure data. Try asking about government spending, agency budgets, contractor payments, employee salaries, or capital projects."
+  }
+ ]
+}

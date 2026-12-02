@@ -1513,6 +1513,7 @@ const STEP_NAMES = {
   execute: 'Run query',
   repair: 'Check and repair',
   retrieve_docs: 'Find related legislation',
+  explore: 'Look under related names',
   interpret: 'Draft the answer',
   refine: 'Refine',
   background: 'Add general background',
@@ -1564,6 +1565,16 @@ function stepView(ev) {
       note = f.length ? `${f.length} document${f.length === 1 ? '' : 's'}: ${f.join(', ')}.`
         : 'Nothing cleared the relevance threshold.';
       meta.push('local BM25 over city documents');
+      break;
+    }
+    case 'explore': {
+      const found = d.found || [];
+      const searched = d.searched || [];
+      const why = d.trigger === 'thin' ? 'The query found next to nothing' : 'The query found nothing';
+      note = found.length
+        ? `${why}, so related names were looked up: ${found.length} real record${found.length === 1 ? '' : 's'} found, shown as unconfirmed leads.`
+        : `${why}; related names were looked up${searched.length ? ` (${searched.join(', ')})` : ''} and none is in the data.`;
+      if (!found.length && ev.status === 'ok') { status = 'nothing found'; kind = 'idle'; }
       break;
     }
     case 'interpret':
