@@ -43,7 +43,7 @@ JUDGE_MODEL = os.environ.get("REVIEW_JUDGE_MODEL", "claude-opus-5-5")
 JUDGE_EFFORT = os.environ.get("REVIEW_JUDGE_EFFORT", "high")
 # Bump when the rubric or the case rendering changes: verdicts record it, so a
 # report can tell grades made under different rubrics apart.
-RUBRIC_VERSION = "4"  # 2: answer date + periods; 3: retrieved legislation; 4: the app's partial markers
+RUBRIC_VERSION = "5"  # 2: answer date + periods; 3: legislation; 4: partial markers; 5: recent-year caveat
 MAX_TOKENS = 16000
 # A policy decline is re-run on a fallback model inside the same call rather
 # than leaving the answer ungraded.
@@ -138,8 +138,11 @@ What to check, in this order
      fiscal and calendar year were in progress on that date. A year is
      partial when it was in progress then, or that the case marks partial
      (the app marks a year whose data was still incomplete, which can last
-     for weeks after it closes). Every other earlier year had ended, so do
-     not treat the newest year in a result as partial otherwise. An answer that compares a partial period with
+     for weeks after it closes). A caveat calling a year partial that closed
+     within the last few weeks is fair even when nothing marks it, since its
+     data may still have been incomplete. Treat any older year the case
+     does not mark partial as complete.
+     An answer that compares a partial period with
      complete ones without saying so, or calls a fiscal year a calendar
      year, is wrong-period.
   3. Figures. Every number in the prose must be derivable from the result
@@ -264,7 +267,15 @@ def _markers(charts: list, headlines: list) -> dict | None:
     for h in headlines:
         if h.get("partial_label"):
             labels.append(str(h["partial_label"]))
-    labels = list(dict.fromkeys(labels))
+    # one entry per year: the chart says '2027', the headline 'FY2027'; keep
+    # the longer (fiscal-year) name
+    by_year: dict = {}
+    for lab in labels:
+        m = re.search(r"(?:19|20)\d{2}", lab)
+        key = m.group(0) if m else lab
+        if len(lab) > len(by_year.get(key, "")):
+            by_year[key] = lab
+    labels = list(by_year.values())
     return {"partial_labels": labels, "data_through": through} if labels or through else None
 
 
