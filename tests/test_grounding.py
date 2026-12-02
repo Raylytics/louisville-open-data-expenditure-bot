@@ -399,3 +399,20 @@ def test_a_name_that_matched_nothing_is_not_hidden_by_a_broad_filter(con):
     assert g.thin_name_match(con, both, _cfg(), empty=True)
     year = "SELECT SUM(extended_amount) FROM expenditures WHERE agency_canonical = 'Louisville Fire' AND fiscal_year = 2031"
     assert not g.thin_name_match(con, year, _cfg(), empty=True)
+
+
+def test_one_missed_spelling_among_ored_variants_is_not_a_thin_search(con):
+    """roborev 7884: ORed patterns and IN-list members are alternatives, so
+    one that matches nothing does not empty the result. Matches add up per
+    column; only a column whose names together match next to nothing is thin.
+    Here a year the data lacks emptied the result, and the name is real."""
+    ored = (
+        "SELECT SUM(extended_amount) FROM expenditures WHERE "
+        "(agency_canonical ILIKE '%fire%' OR agency_canonical ILIKE '%zzqx%') AND fiscal_year = 2031"
+    )
+    listed = (
+        "SELECT SUM(extended_amount) FROM expenditures "
+        "WHERE agency_canonical IN ('Louisville Fire', 'NO SUCH AGENCY') AND fiscal_year = 2031"
+    )
+    assert not g.thin_name_match(con, ored, _cfg(), empty=True)
+    assert not g.thin_name_match(con, listed, _cfg(), empty=True)
