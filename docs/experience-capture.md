@@ -146,7 +146,12 @@ regression case. Verdicts land in `review/data/verdicts/<day>.jsonl`.
   years in progress on it (from the pack's `fiscal_year_start_month`). The
   app computes year facts from the live data at startup; offline the judge
   has only the date, and without it the first real run (2026-12-02) took
-  FY2026, complete since 2026-06-30, for a partial year.
+  FY2026, complete since 2026-06-30, for a partial year. When the answer's
+  chart or headline marked a year partial (`partial_labels`, `data_through`,
+  `partial_label`), the case says so, and that takes precedence: the app
+  keeps a year partial while its data is incomplete, which can last weeks
+  after it closes. A table-only answer carries no marker, so the rubric also
+  accepts a caveat on a year that closed within the last few weeks.
 - Visitor text is untrusted. Each field reaches the judge inside its own tag
   (`<visitor_question>`, `<served_sql>`, `<answer_prose>`, ...), a field
   cannot close its tag or open another, and the rubric says block contents

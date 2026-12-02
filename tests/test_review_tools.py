@@ -596,3 +596,26 @@ def test_an_unreadable_city_pack_never_invents_a_january_fiscal_year(monkeypatch
     finally:
         judge.fy_start_month.cache_clear()
     assert "fiscal year" not in ctx and "calendar year 2026" in ctx
+
+
+# --- roborev 7885 -----------------------------------------------------------
+
+
+def test_a_recently_closed_year_caveat_is_allowed_without_a_marker():
+    """A table-only answer has no chart or headline to carry the app's
+    partial marker, yet its prose can rightly call a year that just closed
+    partial (the app's own year context still did). The rubric must not
+    tell the judge to grade that caveat wrong-period."""
+    rubric = " ".join(judge.build_system().split())
+    assert "do not treat the newest year in a result as partial otherwise" not in rubric
+    assert "closed within the last few weeks" in rubric
+
+
+def test_one_partial_year_is_named_once():
+    """The chart's raw axis label '2027' and the headline's 'FY2027' are one
+    year: the case must not read as two different partial periods."""
+    marked = judge._markers(
+        [{"partial_labels": ["2027"], "data_through": "2027-06-20"}],
+        [{"partial_label": "FY2027"}],
+    )
+    assert marked["partial_labels"] == ["FY2027"]
