@@ -2,18 +2,18 @@
 
 Turns answers the judge marked as golden candidates (or the ids you name)
 into draft entries in the format of `eval/golden.yaml` and writes them to a
-file for a person to review. Nothing is added to the eval by this script:
-the reference SQL of a draft is the query the bot SERVED, which is exactly
-the thing a regression case must not take on trust.
+file for a person to review. Nothing is added to the eval by this script, and
+no draft arrives with a reference query: the SQL the bot served is exactly
+the thing a regression case must not take on trust, and the judge's grade is
+a model's reading of text an anonymous visitor wrote.
 
     python review/promote.py --days 7                       # every candidate in the window
     python review/promote.py --answer-id 19a3f0c2b11-0a1b2c3d
-    # then: read <data>/golden-drafts/<end>.yaml, fix each reference_sql,
+    # then: read <data>/golden-drafts/<end>.yaml, write each reference_sql,
     # and paste the cases you keep into eval/golden.yaml
 
-Each draft says what a reviewer has to do before it is usable. A case drafted
-from an answer graded C or D carries the served SQL only as a comment: its
-reference has to be written by hand.
+Each draft's notes carry the served SQL with the judge's grade, the judge's
+evidence, and what a reviewer has to settle before the case is usable.
 """
 
 from __future__ import annotations
@@ -75,37 +75,52 @@ def guess_check(d: dict) -> tuple[str, str]:
     return "min_rows", "a listing: set min_rows, or tighten to `contains` with values that must appear"
 
 
+REFERENCE_TODO = "-- TODO: write and verify the reference query by hand (see the notes above)"
+
+
+def _one_line(text, limit: int = 400) -> str:
+    """Judge and visitor text as a single comment-safe line. A newline in a
+    note would otherwise end the comment and put the rest of the text into
+    the YAML as content."""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def draft_case(rec: dict, verdict: dict, taken: set[str]) -> dict:
-    """One draft: the YAML case plus the reviewer notes that go above it."""
+    """One draft: the YAML case plus the reviewer notes that go above it.
+
+    `reference_sql` is never filled in. The grade is one model's reading of
+    text an anonymous visitor wrote, so it cannot be what promotes a query to
+    "the reference": the served SQL goes into the notes, graded, and a person
+    copies it across only after reading it."""
     d = digest(rec)
     grade = verdict.get("grade")
-    trusted = grade in TRUSTED_GRADES
     check, todo = guess_check(d)
     tags = sorted({TAG_FOR[c] for c in verdict.get("categories") or [] if c in TAG_FOR}) or ["review"]
     case = {"id": slug(d["question"], taken), "tags": tags, "question": d["question"]}
-    if check not in ("expect_refusal",):
-        case["reference_sql"] = (
-            d["sql"] if trusted else "-- TODO: write the correct query (the served one was graded wrong)"
-        )
+    if check != "expect_refusal":
+        case["reference_sql"] = REFERENCE_TODO
     case["check"] = check
     if check == "min_rows":
         case["min_rows"] = 1
     notes = [
-        f"from answer {rec.get('answer_id')} ({rec.get('day')}); judge {grade or 'not graded'}"
+        f"from answer {rec.get('answer_id')} ({rec.get('day')}); judge {grade if grade in TRUSTED_GRADES + ('C', 'D') else 'not graded'}"
         + (f", visitor {int(rec['stars'])} stars" if rec.get("stars") is not None else ""),
     ]
     if verdict.get("golden_reason"):
-        notes.append(f"why: {verdict['golden_reason']}")
+        notes.append(f"why: {_one_line(verdict['golden_reason'])}")
     if verdict.get("vocabulary_gap"):
-        notes.append(f"vocabulary gap: {verdict['vocabulary_gap']}")
+        notes.append(f"vocabulary gap: {_one_line(verdict['vocabulary_gap'], 120)}")
+    if verdict.get("evidence"):
+        notes.append(f"judge's evidence: {_one_line(verdict['evidence'])}")
     notes.append(f"REVIEW: {todo}")
-    if trusted:
-        notes.append(
-            "REVIEW: reference_sql is the query the bot served. Read it against the question before trusting it."
+    if d["sql"]:
+        standing = (
+            "graded acceptable by the judge; read it against the question before using it"
+            if grade in TRUSTED_GRADES
+            else "NOT a reference: the answer was graded wrong or was not graded"
         )
-    else:
-        notes.append(f"REVIEW: judge's evidence: {verdict.get('evidence') or '(none)'}")
-        notes += ["served SQL (graded wrong, for reference only):"] + [f"  {line}" for line in d["sql"].splitlines()]
+        notes += [f"REVIEW: served SQL ({standing}):"] + [f"  {line}" for line in d["sql"].splitlines()]
     return {"case": case, "notes": notes}
 
 
@@ -113,13 +128,16 @@ def render(drafts: list[dict], days: list[str]) -> str:
     """YAML a person edits: one list item per draft under its notes."""
     out = [
         f"# Golden-case DRAFTS from the review of {days[0]}..{days[-1]} (review/promote.py).",
-        "# Not part of the eval. Review each case, fix its reference_sql and check, then paste",
-        "# the ones worth keeping into eval/golden.yaml and run:",
+        "# Not part of the eval. For each case: write reference_sql (the served query is in",
+        "# the notes), confirm the check, then paste the ones worth keeping into",
+        "# eval/golden.yaml and run:",
         "#   python eval/run_eval.py --provider cerebras --label golden-additions",
         "",
     ]
     for dft in drafts:
-        out += [f"# {line}" for line in dft["notes"]]
+        for note in dft["notes"]:
+            # Every physical line gets its own comment marker, whatever the note holds.
+            out += [f"# {line}" for line in str(note).splitlines() or [""]]
         out.append(yaml.safe_dump([dft["case"]], sort_keys=False, allow_unicode=True, width=100).rstrip())
         out.append("")
     return "\n".join(out)
