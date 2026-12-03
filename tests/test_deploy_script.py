@@ -413,3 +413,18 @@ def test_non_json_production_health_warns_but_deploys(harness, approved):
     proc, _ = harness("deploy", env={"LIVE_URL": "https://live.test/", "LIVE_HEALTH": "<html>maintenance</html>"})
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "is not JSON" in proc.stdout and "Traceback" not in proc.stderr
+
+
+def test_a_python_without_the_cdk_library_stops_before_any_aws_call(harness, tmp_path):
+    """2026-12-03: a shell whose python3 lacked aws_cdk ran every check, then
+    died at synth. The script now uses the repo venv, and says so up front
+    when the python3 it will use cannot run the CDK app."""
+    bare = tmp_path / "bare"
+    (bare / "bin").mkdir(parents=True)
+    py = bare / "bin" / "python3"
+    py.write_text("#!/bin/sh\nexit 1\n")
+    py.chmod(0o755)
+    proc, calls = harness("synth", env={"LOU_VENV": str(bare)})
+    assert proc.returncode == 1
+    assert "cannot import aws_cdk and requests" in proc.stdout
+    assert calls == ""

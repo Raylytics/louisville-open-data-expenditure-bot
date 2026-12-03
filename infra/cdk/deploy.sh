@@ -23,6 +23,16 @@ export AWS_PAGER="" JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1
 cd "$(dirname "$0")"
 P="--profile lou"
 STEP=${1:-deploy}
+
+# cdk.json runs the app as `python3 app.py`, and the warm step runs
+# warm_cache.py, so whichever python3 the shell finds first must have aws_cdk
+# and requests. A terminal without the repo venv active found pyenv's, and the
+# deploy died at synth (2026-12-03). Put the repo venv first when it exists,
+# then check before anything talks to AWS.
+VENV=${LOU_VENV:-../../.venv}
+[ -x "$VENV/bin/python3" ] && PATH="$(cd "$VENV/bin" && pwd):$PATH"
+python3 -c "import aws_cdk, requests" 2>/dev/null \
+  || { echo "!! $(command -v python3) cannot import aws_cdk and requests — run: uv sync (or activate the repo .venv)"; exit 1; }
 OUT=${LOU_OUTPUTS_FILE:-cdk.out/outputs.json}   # overridable so the test harness stays hermetic
 
 DATA=${LOU_DATA_DIR:-../../data}
