@@ -287,6 +287,8 @@ def test_deploy_proceeds_with_a_marker_for_head(harness, marker):
 
 
 def test_emergency_bypass_is_loud(harness, marker):
+    if not _clean_tree():
+        pytest.skip("working tree is dirty; the bypass refuses a dirty tree too")
     marker.unlink(missing_ok=True)
     proc, calls = harness("deploy", env={"LOU_SKIP_PREVIEW": "1"})
     assert "deploying WITHOUT a local preview" in proc.stdout
@@ -394,6 +396,8 @@ def test_snapshot_for_another_commit_refuses(harness, approved):
 def test_bypass_with_a_stale_snapshot_still_deploys(harness, marker):
     """A snapshot left by an undeployed preview of another commit must not
     block an emergency LOU_SKIP_PREVIEW=1 hotfix."""
+    if not _clean_tree():
+        pytest.skip("working tree is dirty; the bypass refuses a dirty tree too")
     marker.unlink(missing_ok=True)
     _write_snapshot(REPO / ".preview-health.json", expenditures=100, cache_version="aaaa1111", sha="0" * 40)
     proc, _ = harness("deploy", env={**_live(), "LOU_SKIP_PREVIEW": "1"})
@@ -402,6 +406,8 @@ def test_bypass_with_a_stale_snapshot_still_deploys(harness, marker):
 
 
 def test_bypass_still_checks_the_warm_token_before_building(harness, marker):
+    if not _clean_tree():
+        pytest.skip("working tree is dirty; the bypass refuses a dirty tree too")
     marker.unlink(missing_ok=True)
     (REPO / ".preview-health.json").unlink(missing_ok=True)
     proc, calls = harness("deploy", env={"LOU_SKIP_PREVIEW": "1", "LOU_WARM": "1", "ADMIN_TOKEN": ""})
@@ -428,3 +434,12 @@ def test_a_python_without_the_cdk_library_stops_before_any_aws_call(harness, tmp
     assert proc.returncode == 1
     assert "cannot import aws_cdk and requests" in proc.stdout
     assert calls == ""
+
+
+def test_every_cdk_call_records_the_commit_it_deploys(harness):
+    """d2k: the stack keeps HEAD as DeployedSha, which the monthly refresh
+    checks out instead of main, so it cannot ship unpreviewed code."""
+    proc, calls = harness("synth")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    npx = _cdk_args(calls)
+    assert npx and all(f"lou:sourceSha={_head()}" in c for c in npx), npx

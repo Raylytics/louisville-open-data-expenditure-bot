@@ -27,6 +27,7 @@ the bd epic louisville-open-data-ru6:
   circuit breakers; flip the flag if abuse ever warrants paying for the edge.
 """
 
+import re
 from pathlib import Path
 
 import aws_cdk as cdk
@@ -516,6 +517,16 @@ class LouStack(cdk.Stack):
         cdk.CfnOutput(self, "StateTable", value=table.table_name)
         cdk.CfnOutput(self, "DataBucket", value=data_bucket.bucket_name)
         cdk.CfnOutput(self, "LogGroup", value=log_group.log_group_name)
+        # The commit this deploy shipped (deploy.sh passes lou:sourceSha). The
+        # monthly refresh checks this commit out instead of main and passes it
+        # back, so a data refresh never ships code that skipped the preview
+        # (louisville-open-data-d2k: the Dec-1 refresh shipped two unpreviewed
+        # PRs, a CloudFront behavior change among them).
+        source_sha = ctx("lou:sourceSha")
+        if source_sha:
+            if not re.fullmatch(r"[0-9a-f]{40}", str(source_sha)):
+                raise ValueError(f"lou:sourceSha must be a full commit sha, got {source_sha!r}")
+            cdk.CfnOutput(self, "DeployedSha", value=str(source_sha))
 
     @staticmethod
     def _refresh_buildspec() -> dict:
@@ -541,7 +552,12 @@ class LouStack(cdk.Stack):
                         # HEAD's date for every file. blob:none keeps the full
                         # commit/tree history (1.5 MB) and fetches only HEAD's
                         # blobs; GitHub honours the filter.
-                        'git clone --filter=blob:none "$LOU_REPO" "$CODEBUILD_SRC_DIR/src" && git -C "$CODEBUILD_SRC_DIR/src" rev-parse --short HEAD',
+                        'git clone --filter=blob:none "$LOU_REPO" "$CODEBUILD_SRC_DIR/src"',
+                        # Refresh the DATA of the commit production runs, never main:
+                        # main may hold merged PRs nobody previewed (d2k). deploy.sh
+                        # stamps the commit as the DeployedSha output; no stamp, no
+                        # refresh (the build fails, and RefreshFailed alerts).
+                        'S=$(aws cloudformation describe-stacks --stack-name LouStack --query "Stacks[0].Outputs[?OutputKey==\'DeployedSha\'].OutputValue" --output text) && echo "$S" | grep -Eq "^[0-9a-f]{40}$" || { echo "LouStack has no DeployedSha output: deploy once with ./infra/cdk/deploy.sh; refusing to ship unpreviewed main"; exit 1; }; git -C "$CODEBUILD_SRC_DIR/src" checkout --quiet "$S" && echo "$S" > "$CODEBUILD_SRC_DIR/deployed-sha" && echo "refreshing data for the deployed commit $S"',
                         'cd "$CODEBUILD_SRC_DIR/src" && pip install -q -r requirements.txt -r infra/cdk/requirements.txt beautifulsoup4',
                     ],
                 },
@@ -556,10 +572,11 @@ class LouStack(cdk.Stack):
                         # 3. Keep the inputs + artifact: a dated snapshot (90-day lifecycle) and latest/.
                         'cd "$CODEBUILD_SRC_DIR/src" && SNAP=$(date -u +%Y-%m-%d) && aws s3 sync data/ "s3://$LOU_DATA_BUCKET/snapshots/$SNAP/" --exclude \'.*\' --only-show-errors',
                         'cd "$CODEBUILD_SRC_DIR/src" && aws s3 cp data/lou.duckdb "s3://$LOU_DATA_BUCKET/latest/lou.duckdb" --only-show-errors && aws s3 cp data/rag_documents.duckdb "s3://$LOU_DATA_BUCKET/latest/rag_documents.duckdb" --only-show-errors',
-                        # 4. Build + push the image and update the function (the stack is the deploy).
+                        # 4. Build + push the image and update the function (the stack is the deploy),
+                        #    stamped with the same commit so the next refresh finds it again.
                         #    Same rule as deploy.sh: the live stack's hostname binding is re-applied,
                         #    or this monthly deploy would detach production from CloudFront.
-                        'cd "$CODEBUILD_SRC_DIR/src/infra/cdk" && D=$(aws cloudformation describe-stacks --stack-name LouStack --query "Stacks[0].Outputs[?OutputKey==\'PublicDomain\'].OutputValue" --output text) && C=$(aws cloudformation describe-stacks --stack-name LouStack --query "Stacks[0].Outputs[?OutputKey==\'CertificateArn\'].OutputValue" --output text) && CTX="" && if [ -n "$D" ] && [ "$D" != None ]; then CTX="-c lou:domain=$D -c lou:certificateArn=$C"; echo "keeping hostname $D"; fi && npx --yes aws-cdk@2 -c "lou:alertEmail=$LOU_ALERT_EMAIL" $CTX deploy LouStack --require-approval never --outputs-file /tmp/outputs.json',
+                        'cd "$CODEBUILD_SRC_DIR/src/infra/cdk" && D=$(aws cloudformation describe-stacks --stack-name LouStack --query "Stacks[0].Outputs[?OutputKey==\'PublicDomain\'].OutputValue" --output text) && C=$(aws cloudformation describe-stacks --stack-name LouStack --query "Stacks[0].Outputs[?OutputKey==\'CertificateArn\'].OutputValue" --output text) && CTX="" && if [ -n "$D" ] && [ "$D" != None ]; then CTX="-c lou:domain=$D -c lou:certificateArn=$C"; echo "keeping hostname $D"; fi && npx --yes aws-cdk@2 -c "lou:alertEmail=$LOU_ALERT_EMAIL" -c "lou:sourceSha=$(cat "$CODEBUILD_SRC_DIR/deployed-sha")" $CTX deploy LouStack --require-approval never --outputs-file /tmp/outputs.json',
                     ],
                 },
                 "post_build": {
