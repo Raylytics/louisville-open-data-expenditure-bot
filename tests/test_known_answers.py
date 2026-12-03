@@ -2051,7 +2051,7 @@ def test_an_all_totals_truncated_result_does_not_claim_zero_data_rows():
 
 TOP_POSITIONS_QUERY = (
     "SELECT job_title, department, ROUND(avg_total_comp, 2) AS avg_total_comp, "
-    "ROUND(max_total_comp, 2) AS max_total_comp, employee_count "
+    "ROUND(max_total_comp, 2) AS max_total_comp, employee_count, calendar_year "
     "FROM summary_top_salaries WHERE calendar_year = "
     "(SELECT MAX(calendar_year) FROM summary_top_salaries) AND job_title IS NOT NULL "
     "ORDER BY avg_total_comp DESC LIMIT 10"
@@ -2086,6 +2086,9 @@ def test_top_positions_prompt_query_stays_valid(con):
     # max is per-title, so it can never sit below the average of the same title
     assert (df["max_total_comp"] >= df["avg_total_comp"]).all()
     assert df["avg_total_comp"].iloc[0] > 150_000
+    # The year comes back with the rows, so the answer can say which year it
+    # covers (louisville-open-data-6u3: it used to say the results did not state one).
+    assert df["calendar_year"].nunique() == 1 and df["calendar_year"].iloc[0] >= 2025
     # ranking by max instead would return a materially different list
     by_max = con.execute(
         "SELECT job_title FROM summary_top_salaries WHERE calendar_year = "
