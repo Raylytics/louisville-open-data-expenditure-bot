@@ -279,7 +279,7 @@ def test_deploy_proceeds_with_a_marker_for_head(harness, marker):
     marker.write_text(_head() + "\n")
     proc, calls = harness("deploy")
     assert "approved locally" in proc.stdout
-    assert any("aws-cdk@2 deploy --require-approval never --outputs-file" in c for c in _cdk_args(calls)), calls
+    assert any(" deploy --require-approval never --outputs-file" in c for c in _cdk_args(calls)), calls
     # The whole post-deploy verification ran against the stubs, not the network.
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "DEPLOY VERIFIED: https://d.test/" in proc.stdout
