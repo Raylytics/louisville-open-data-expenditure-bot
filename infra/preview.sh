@@ -54,7 +54,22 @@ up() {
   docker run -d --rm --name lou-preview-dynamodb --network "$NET" amazon/dynamodb-local:latest \
     -jar DynamoDBLocal.jar -inMemory -sharedDb >/dev/null
   docker run --rm --network "$NET" -e AWS_ACCESS_KEY_ID=local -e AWS_SECRET_ACCESS_KEY=local -e AWS_DEFAULT_REGION=us-east-1 \
-    "$IMG" python -c "import boto3, state_store; c=boto3.client('dynamodb', endpoint_url='http://lou-preview-dynamodb:8000'); state_store.ensure_table(c, 'lou-state'); import interactions; interactions.ensure_table(c, 'lou-interactions'); print('tables lou-state, lou-interactions ready')"
+    "$IMG" python -c "$(cat <<'PY'
+import time, boto3, state_store, interactions
+c = boto3.client('dynamodb', endpoint_url='http://lou-preview-dynamodb:8000')
+# DynamoDB Local takes ~9s to listen (measured 2026-12-02); creating the
+# tables at once was refused twice in a row and failed the preview.
+for _ in range(60):
+    try:
+        c.list_tables()
+        break
+    except Exception:
+        time.sleep(0.5)
+state_store.ensure_table(c, 'lou-state')
+interactions.ensure_table(c, 'lou-interactions')
+print('tables lou-state, lou-interactions ready')
+PY
+)"
   echo "== the app, as Lambda runs it: uid 1000, read-only, /tmp only"
   # The commit the image was built from (+ "-dirty" for uncommitted changes):
   # `ok` refuses unless it is HEAD, so a container from an earlier commit can
