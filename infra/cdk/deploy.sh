@@ -117,6 +117,10 @@ fi
 # refresh checks THIS commit out instead of main, so it can never ship code
 # that skipped the preview (louisville-open-data-d2k).
 CTX+=(-c "lou:sourceSha=$(git -C ../.. rev-parse HEAD)")
+if [ "$STEP" = deploy ] && [ -z "$(git -C ../.. branch -r --contains HEAD 2>/dev/null)" ]; then
+  echo "!! HEAD $(git -C ../.. rev-parse --short HEAD) is on no remote branch: push it, or the monthly refresh"
+  echo "!! cannot fetch the deployed commit and fails until the next deploy from a pushed commit."
+fi
 # ${CTX[@]+"${CTX[@]}"} expands to nothing when the array is empty: a plain
 # "${CTX[@]}" is an unbound-variable error under `set -u` on bash < 4.4
 # (macOS /bin/bash is 3.2).

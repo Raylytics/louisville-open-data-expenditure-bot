@@ -556,8 +556,10 @@ class LouStack(cdk.Stack):
                         # Refresh the DATA of the commit production runs, never main:
                         # main may hold merged PRs nobody previewed (d2k). deploy.sh
                         # stamps the commit as the DeployedSha output; no stamp, no
-                        # refresh (the build fails, and RefreshFailed alerts).
-                        'S=$(aws cloudformation describe-stacks --stack-name LouStack --query "Stacks[0].Outputs[?OutputKey==\'DeployedSha\'].OutputValue" --output text) && echo "$S" | grep -Eq "^[0-9a-f]{40}$" || { echo "LouStack has no DeployedSha output: deploy once with ./infra/cdk/deploy.sh; refusing to ship unpreviewed main"; exit 1; }; git -C "$CODEBUILD_SRC_DIR/src" checkout --quiet "$S" && echo "$S" > "$CODEBUILD_SRC_DIR/deployed-sha" && echo "refreshing data for the deployed commit $S"',
+                        # refresh (the build fails, and RefreshFailed alerts). Fetched
+                        # by sha: a deploy from a branch since squash-merged and
+                        # deleted is no longer on any branch the clone brings.
+                        'S=$(aws cloudformation describe-stacks --stack-name LouStack --query "Stacks[0].Outputs[?OutputKey==\'DeployedSha\'].OutputValue" --output text) && echo "$S" | grep -Eq "^[0-9a-f]{40}$" || { echo "LouStack has no DeployedSha output: deploy once with ./infra/cdk/deploy.sh; refusing to ship unpreviewed main"; exit 1; }; git -C "$CODEBUILD_SRC_DIR/src" fetch --quiet origin "$S" && git -C "$CODEBUILD_SRC_DIR/src" checkout --quiet "$S" && echo "$S" > "$CODEBUILD_SRC_DIR/deployed-sha" && echo "refreshing data for the deployed commit $S"',
                         'cd "$CODEBUILD_SRC_DIR/src" && pip install -q -r requirements.txt -r infra/cdk/requirements.txt beautifulsoup4',
                     ],
                 },
