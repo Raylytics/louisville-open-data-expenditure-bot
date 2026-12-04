@@ -164,8 +164,15 @@ locally), SSM secrets (from `.env` instead). Everything else — the image, the
 data, the state backend, the code path — is what production runs.
 
 The scheduled data refresh (`lou-refresh`, monthly) deploys on its own without
-this gate: it changes data, not code, and clones `main` — which has already
-been through it.
+this gate because it changes data, not code: it clones the repo, checks out
+**the commit production runs** (the `DeployedSha` stack output, which
+`deploy.sh` stamps on every deploy), rebuilds the data, and redeploys that same
+commit. It never ships `main`: a PR merged but not yet published stays out of
+production until it goes through preview → `deploy.sh` (`louisville-open-data-d2k`;
+the Dec-1 2026 refresh shipped two unpreviewed PRs before this). No stamp, no
+refresh: the build fails and the `lou-refresh-failed` alert fires. For the same
+reason `deploy.sh` refuses a dirty tree even under `LOU_SKIP_PREVIEW=1`, since
+the refresh would rebuild from HEAD and drop an uncommitted hotfix.
 
 **The refresh build has a hard 45-minute cap** (2026-10-01, `louisville-open-data-rm4`):
 the project, the template and `lou_stack.py` all say 180 minutes, but AWS

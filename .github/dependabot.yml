@@ -1,12 +1,13 @@
 version: 2
 updates:
+  # Not grouped: a grouped PR title ends in " in the <group> group", which put
+  # a single-action bump over the 72-character commit subject (pr-title failed
+  # on PR #12, louisville-open-data-g5v). Three actions, so at most three
+  # small PRs a month. The uv group stays: its multi-package titles fit.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
-    groups:
-      actions:
-        patterns: ["*"]
   - package-ecosystem: uv
     directory: /
     schedule:

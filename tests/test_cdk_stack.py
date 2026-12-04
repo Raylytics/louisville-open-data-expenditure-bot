@@ -462,3 +462,29 @@ def test_custom_domain_attaches_hostname_and_certificate():
 def test_custom_domain_requires_both_values():
     with pytest.raises(ValueError):
         _synth(**{"lou:domain": "louisville.raylytics.io"})
+
+
+# ── the refresh ships the deployed commit, never main (louisville-open-data-d2k) ──
+
+
+def test_deployed_sha_becomes_an_output_only_via_context(template):
+    assert "DeployedSha" not in template.to_json()["Outputs"]
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    assert _synth(**{"lou:sourceSha": sha}).to_json()["Outputs"]["DeployedSha"]["Value"] == sha
+    with pytest.raises(ValueError):
+        _synth(**{"lou:sourceSha": "main"})
+
+
+def test_refresh_checks_out_the_deployed_commit_and_stamps_it_again(resources):
+    proj = _only(resources, "AWS::CodeBuild::Project")
+    spec = proj["Source"]["BuildSpec"]
+    spec = json.loads(spec) if isinstance(spec, str) else spec
+    install = spec["phases"]["install"]["commands"]
+    pick = next(i for i, c in enumerate(install) if "OutputKey=='DeployedSha'" in c)
+    # Fails closed without a stamp, and checks it out before anything installs or runs.
+    assert "exit 1" in install[pick] and 'checkout --quiet "$S"' in install[pick]
+    # Fetched by sha first: a squash-merged, deleted branch is on no cloned branch.
+    assert install[pick].index('fetch --quiet origin "$S"') < install[pick].index('checkout --quiet "$S"')
+    assert pick < next(i for i, c in enumerate(install) if "pip install" in c)
+    deploy_cmd = next(c for c in spec["phases"]["build"]["commands"] if "deploy LouStack" in c)
+    assert 'lou:sourceSha=$(cat "$CODEBUILD_SRC_DIR/deployed-sha")' in deploy_cmd
