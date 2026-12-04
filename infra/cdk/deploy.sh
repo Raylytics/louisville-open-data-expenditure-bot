@@ -113,6 +113,14 @@ fi
 [ -n "${LOU_ALERT_EMAIL:-}" ] && [ "${LOU_DROP_ALERTS:-}" != "1" ] && CTX+=(-c "lou:alertEmail=$LOU_ALERT_EMAIL")
 [ -n "${LOU_DOMAIN:-}" ] && CTX+=(-c "lou:domain=$LOU_DOMAIN")
 [ -n "${LOU_CERT_ARN:-}" ] && CTX+=(-c "lou:certificateArn=$LOU_CERT_ARN")
+# The commit being deployed, kept as the DeployedSha stack output: the monthly
+# refresh checks THIS commit out instead of main, so it can never ship code
+# that skipped the preview (louisville-open-data-d2k).
+CTX+=(-c "lou:sourceSha=$(git -C ../.. rev-parse HEAD)")
+if [ "$STEP" = deploy ] && [ -z "$(git -C ../.. branch -r --contains HEAD 2>/dev/null)" ]; then
+  echo "!! HEAD $(git -C ../.. rev-parse --short HEAD) is on no remote branch: push it, or the monthly refresh"
+  echo "!! cannot fetch the deployed commit and fails until the next deploy from a pushed commit."
+fi
 # ${CTX[@]+"${CTX[@]}"} expands to nothing when the array is empty: a plain
 # "${CTX[@]}" is an unbound-variable error under `set -u` on bash < 4.4
 # (macOS /bin/bash is 3.2).
@@ -128,6 +136,11 @@ case "$STEP" in
     # A different commit, a dirty tree, or no marker refuses. Bypass, for an
     # emergency only, with LOU_SKIP_PREVIEW=1 (it is logged in the output).
     if [ "${LOU_SKIP_PREVIEW:-}" = "1" ]; then
+      # A clean tree even here: the stack records HEAD as the deployed commit
+      # and the monthly refresh rebuilds from it, so an uncommitted hotfix
+      # would be rolled back by the next refresh.
+      git -C ../.. diff --quiet && git -C ../.. diff --cached --quiet \
+        || { echo "!! LOU_SKIP_PREVIEW=1 still needs a clean tree: commit the hotfix first (the refresh rebuilds from HEAD)"; exit 1; }
       echo "!! LOU_SKIP_PREVIEW=1: deploying WITHOUT a local preview of $(git -C ../.. rev-parse --short HEAD)"
     else
       head=$(git -C ../.. rev-parse HEAD)
