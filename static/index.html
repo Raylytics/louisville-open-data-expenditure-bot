@@ -1821,7 +1821,7 @@ function renderRating(card) {
 // (recording off on this deployment), or there is no id at all (a
 // short-circuit error). `results` always arrives from the backend (humanized
 // unless ?dev=1).
-const REPORT_EMAIL = 'dev@raylytics.io';
+const REPORT_EMAIL = 'evan@raylytics.io';
 
 // Cut a string to at most `lim` UTF-16 units without splitting a surrogate
 // pair (a lone surrogate makes encodeURIComponent throw and pastes as U+FFFD).
@@ -2645,13 +2645,13 @@ async function streamAnswer(question, opts = {}) {
         setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
       });
       card.msgGroup.appendChild(copyBtn);
-      // Report-an-answer: opens the user's mail client to dev@raylytics.io,
+      // Report-an-answer: opens the user's mail client to evan@raylytics.io,
       // prefilled with this answer's available details (built at click time
       // so it captures the final state).
       const reportBtn = el('button', 'link-btn msg-action', 'Report an issue');
       reportBtn.type = 'button';
       // Starts with the visible text so voice control ("click Report an issue") matches it.
-      reportBtn.setAttribute('aria-label', 'Report an issue: email dev@raylytics.io about this answer');
+      reportBtn.setAttribute('aria-label', 'Report an issue: email evan@raylytics.io about this answer');
       reportBtn.title = 'Something off? Email us this answer’s details';
       reportBtn.addEventListener('click', async () => {
         const r = buildReport(report, interpText, { answerId: card.answerId, cached: card.answerCached,
