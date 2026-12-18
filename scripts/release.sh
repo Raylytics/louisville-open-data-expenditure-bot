@@ -1,33 +1,66 @@
 #!/usr/bin/env bash
 # Raylytics VC Standard, scripts/release.sh (STANDARD.md §7).
-# Usage: scripts/release.sh X.Y.Z   (run from the repo root, on main)
-# 1. Refuses unless on main, clean, in sync with origin, and the last ci run on
-#    main is green. 2. Bumps the stack's source-of-truth version file (and the
-#    React Native derived copies). 3. Prepends the release to CHANGELOG.md with
-#    git-cliff. 4. Commits chore(release): vX.Y.Z, creates a signed annotated
-#    tag, pushes both. release.yml then creates the GitHub Release.
+# Two steps, because main takes changes only through a PR (§10 ruleset):
+#   scripts/release.sh [X.Y.Z]     on main: opens the release PR. The version
+#                                  defaults to git-cliff's --bumped-version.
+#   scripts/release.sh tag X.Y.Z   on main, after that PR is squash-merged:
+#                                  signs the tag on the merged release commit
+#                                  and pushes it; release.yml then creates the
+#                                  GitHub Release.
+# Step one refuses unless on main, clean, in sync with origin, and the last ci
+# run on main is green; it bumps the stack's source-of-truth version file (and
+# the React Native derived copies), prepends the release to CHANGELOG.md with
+# git-cliff, commits chore(release): vX.Y.Z on chore/release-vX.Y.Z, pushes
+# the branch and opens the PR.
 # Stacks: python (pyproject.toml), extension (manifest.json), react-native
 # (package.json + android/ + ios/), js (package.json), android
 # (app/build.gradle(.kts)), go (tag only; goreleaser builds).
 set -euo pipefail
 
-VERSION="${1:?usage: $0 X.Y.Z}"
+die() { echo "release.sh: $*" >&2; exit 1; }
+
+MODE=prepare
+if [ "${1:-}" = tag ]; then MODE=tag; shift; fi
+VERSION="${1:-}"
+if [ -z "$VERSION" ]; then
+  [ "$MODE" = prepare ] || die "usage: $0 tag X.Y.Z"
+  command -v git-cliff >/dev/null || die "git-cliff is not on PATH (needed to suggest a version)"
+  VERSION="$(git cliff --bumped-version 2>/dev/null)"; VERSION="${VERSION#v}"
+  echo "== version from the commits since the last tag: $VERSION"
+fi
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "not a SemVer version: $VERSION" >&2; exit 2; }
 TAG="v$VERSION"
-
-die() { echo "release.sh: $*" >&2; exit 1; }
 
 # ---- 1. preconditions -------------------------------------------------------
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || die "not on main"
 [ -z "$(git status --porcelain)" ] || die "working tree not clean"
 git fetch -q origin main
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "main is not in sync with origin/main"
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "main is not in sync with origin/main (git pull first)"
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "tag $TAG already exists"
+
+if [ "$MODE" = tag ]; then
+  # The squash merge names the PR: "chore(release): vX.Y.Z (#31)".
+  commit=""
+  while IFS= read -r line; do
+    subject="${line#* }"
+    if [ "$subject" = "chore(release): $TAG" ] || [[ "$subject" == "chore(release): $TAG ("* ]]; then commit="${line%% *}"; break; fi
+  done < <(git log -n 200 --format='%H %s')
+  [ -n "$commit" ] || die "no 'chore(release): $TAG' commit on main: merge the release PR, pull, then run this again"
+  git show "$commit:CHANGELOG.md" 2>/dev/null | grep -q "^## \[$VERSION\]" || die "CHANGELOG.md at ${commit:0:7} has no $VERSION entry"
+  git tag -s -a "$TAG" -m "$TAG" "$commit"
+  git push origin "$TAG"
+  echo "== pushed $TAG on ${commit:0:7}; release.yml creates the GitHub Release"
+  exit 0
+fi
+
 if [ -f .github/workflows/ci.yml ]; then
   conclusion="$(gh run list --branch main --workflow ci.yml --limit 1 --json conclusion --jq '.[0].conclusion' 2>/dev/null || echo unknown)"
   [ "$conclusion" = success ] || die "last ci run on main is '$conclusion', not success"
 fi
 if [ -f CHANGELOG.md ] && grep -q "^## \[$VERSION\]" CHANGELOG.md; then die "CHANGELOG.md already has an entry for $VERSION"; fi
+BRANCH="chore/release-$TAG"
+git rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null && die "branch $BRANCH already exists"
+git switch -q -c "$BRANCH"
 
 # ---- 2. bump ----------------------------------------------------------------
 detect_stack() {
@@ -70,6 +103,22 @@ bump_python() {
   grep -Eq '^version *= *"' pyproject.toml || die "pyproject.toml: project.version not found"
   sedi -E "s/^(version *= *\")[^\"]+(\")/\1$VERSION\2/" pyproject.toml
   echo "pyproject.toml: version $VERSION"
+  # uv.lock records the project's own version; change only that line (a full
+  # `uv lock` from a newer uv also rewrites the lock's format revision).
+  if [ -f uv.lock ]; then
+    python3 - "$VERSION" <<'PY'
+import re, sys
+version = sys.argv[1]
+name = re.search(r'^name *= *"([^"]+)"', open("pyproject.toml").read(), re.M).group(1)
+raw = open("uv.lock").read()
+pat = r'(\[\[package\]\]\nname = "' + re.escape(name) + r'"\nversion = ")[^"]*(")'
+new, n = re.subn(pat, r"\g<1>" + version + r"\2", raw, count=1)
+if n != 1:
+    sys.exit(f"uv.lock: no [[package]] entry for {name}")
+open("uv.lock", "w").write(new)
+PY
+    echo "uv.lock: $VERSION"
+  fi
 }
 bump_extension() {
   set_json_version manifest.json "$VERSION"; echo "manifest.json: version $VERSION"
@@ -130,10 +179,10 @@ else
 fi
 echo "CHANGELOG.md: $TAG entry written"
 
-# ---- 4. commit, tag, push ---------------------------------------------------
+# ---- 4. commit, push, open the PR -------------------------------------------
 git add -A
 git commit -q -m "chore(release): $TAG" -m "Source: VC Standard §7"
-git tag -s -a "$TAG" -m "$TAG"
-git push origin main
-git push origin "$TAG"
-echo "== pushed main and $TAG; release.yml creates the GitHub Release"
+git push -q -u origin "$BRANCH"
+gh pr create --base main --head "$BRANCH" --title "chore(release): $TAG" \
+  --body "Release $TAG (VC Standard §7): version bump and the git-cliff changelog entry. After the squash merge: \`git switch main && git pull && scripts/release.sh tag $VERSION\`."
+echo "== opened the release PR for $TAG. Once it is squash-merged: git switch main && git pull && scripts/release.sh tag $VERSION"

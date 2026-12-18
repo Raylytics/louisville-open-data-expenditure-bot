@@ -301,6 +301,13 @@ sys.exit(rc)
       echo "== re-warming the starter answers through CloudFront"
       ( cd ../.. && ADMIN_TOKEN="$ADMIN_TOKEN" python3 warm_cache.py --host "${CF%/}" --delay 5 )
     fi
+    # Production now runs HEAD: say so when that is ahead of the last release,
+    # so the version number keeps up with what users get (VC Standard §7).
+    rel="$(cd ../.. && scripts/unreleased.sh 2>/dev/null || true)"
+    if [ -n "$rel" ]; then
+      printf '== production now runs work no release covers. %s\n' "$rel"
+      echo "== cut the release: scripts/release.sh (opens the release PR), then after the merge scripts/release.sh tag X.Y.Z"
+    fi
     rm -f ../../.preview-ok ../../.preview-health.json
     ;;
   *) echo "usage: $0 [synth|diff|deploy]"; exit 2 ;;
