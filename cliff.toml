@@ -17,7 +17,7 @@ Entries are generated from Conventional Commits by [git-cliff](https://git-cliff
 
 """
 body = """
-{%- set repo_url = "https://github.com/jimbottle/louisville-open-data-expenditure-bot" -%}
+{%- set repo_url = "https://github.com/Raylytics/louisville-open-data-expenditure-bot" -%}
 {% if version -%}
 ## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
 {% else -%}
@@ -42,6 +42,7 @@ body = """
 """
 footer = ""
 trim = true
+postprocessors = [{ pattern = '\n*$', replace = "\n\n" }]
 
 [git]
 conventional_commits = true

@@ -1092,10 +1092,10 @@ REFINE_SYSTEM_PROMPT = textwrap.dedent("""\
       it as jargon or swap in a field name then). When the question did not
       ask about legislation, DELETE that sentence: it is boilerplate there.
     - Describe what the records show, never why anyone made a payment.
-    - NEVER total or net a long list yourself: arithmetic is only allowed
-      over a handful of values you can verify digit by digit. If the results
-      have no total row, do not state an overall total — describe individual
-      rows instead (a wrong grand total is worse than none).
+    - Your own arithmetic stays to one step between two RESULTS figures (a
+      difference, ratio or percentage change). A sum of three or more rows
+      appears only when the RESULTS contain it; otherwise remove it and name
+      the rows and amounts instead (a wrong total is worse than none).
     - Never add together rows that are different VIEWS of the same spending
       (e.g. a department total and a category total, where one purchase can
       appear in both). Report such figures separately; summing them
