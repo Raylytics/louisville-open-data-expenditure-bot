@@ -25,13 +25,16 @@ VERSION="${1:-}"
 if [ -z "$VERSION" ]; then
   [ "$MODE" = prepare ] || die "usage: $0 tag X.Y.Z"
   command -v git-cliff >/dev/null || die "git-cliff is not on PATH (needed to suggest a version)"
-  VERSION="$(git cliff --bumped-version 2>/dev/null)"; VERSION="${VERSION#v}"
+  VERSION="$(git cliff --bumped-version 2>/dev/null)" || die "git cliff --bumped-version failed; pass X.Y.Z explicitly"
+  VERSION="${VERSION#v}"
   echo "== version from the commits since the last tag: $VERSION"
 fi
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "not a SemVer version: $VERSION" >&2; exit 2; }
 TAG="v$VERSION"
 
 # ---- 1. preconditions -------------------------------------------------------
+command -v git-cliff >/dev/null || die "git-cliff is not on PATH"
+[ "$MODE" = tag ] || command -v gh >/dev/null || die "gh is not on PATH (it opens the release PR)"
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || die "not on main"
 [ -z "$(git status --porcelain)" ] || die "working tree not clean"
 git fetch -q origin main
@@ -46,7 +49,19 @@ if [ "$MODE" = tag ]; then
     if [ "$subject" = "chore(release): $TAG" ] || [[ "$subject" == "chore(release): $TAG ("* ]]; then commit="${line%% *}"; break; fi
   done < <(git log -n 200 --format='%H %s')
   [ -n "$commit" ] || die "no 'chore(release): $TAG' commit on main: merge the release PR, pull, then run this again"
+  section="$(git show "$commit:CHANGELOG.md" 2>/dev/null | awk -v h="## [$VERSION]" 'index($0, h) == 1 {on = 1; next} on && /^## \[/ {exit} on {print}')"
   git show "$commit:CHANGELOG.md" 2>/dev/null | grep -q "^## \[$VERSION\]" || die "CHANGELOG.md at ${commit:0:7} has no $VERSION entry"
+  # The tag covers every commit up to the release commit, but its notes were
+  # written when the release PR was opened: a feat or fix merged while that PR
+  # was open would ship with no note (roborev 8609). Ask git-cliff what the
+  # notes for this range should list and refuse if any of it is missing.
+  prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$commit^" 2>/dev/null || true)"
+  expected="$(git cliff "${prev:+$prev..}$commit" 2>/dev/null)" || die "git cliff ${prev:+$prev..}$commit failed"
+  missing=""
+  for id in $(printf '%s\n' "$expected" | grep -oE '\[[0-9a-f]{7}\]\(' | tr -d '[](' | sort -u); do
+    printf '%s\n' "$section" | grep -q "\[$id\]" || missing="$missing $id"
+  done
+  [ -z "$missing" ] || die "commits merged after the $TAG release PR was opened are not in its notes:$missing. Do not tag this commit: run scripts/release.sh again for the next version (its notes cover everything since ${prev:-the start}) and drop the untagged $VERSION entry in that PR"
   git tag -s -a "$TAG" -m "$TAG" "$commit"
   git push origin "$TAG"
   echo "== pushed $TAG on ${commit:0:7}; release.yml creates the GitHub Release"

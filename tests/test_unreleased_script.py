@@ -53,6 +53,27 @@ def test_names_only_user_facing_commits_since_the_last_tag(tmp_path):
     assert "shipped in 1.0.0" not in out
 
 
+def test_a_breaking_change_footer_counts_like_a_bang(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _commit(tmp_path, "feat(api): first")
+    _git(tmp_path, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+    _git(
+        tmp_path,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "refactor(data): rename the summary tables",
+        "-m",
+        "BREAKING CHANGE: queries naming summary_* must change",
+    )
+    out = _run(tmp_path)
+    assert out.splitlines() == [
+        "1 change(s) since v1.0.0 are not in a release yet:",
+        "  - refactor(data): rename the summary tables",
+    ]
+
+
 def test_silent_when_a_release_covers_everything(tmp_path):
     _git(tmp_path, "init", "-q")
     _commit(tmp_path, "feat(api): first")
