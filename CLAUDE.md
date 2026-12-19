@@ -111,7 +111,18 @@ mandatory rehearsal that costs nothing and needs no AWS access:
 aws sts get-caller-identity --profile lou      # MFA
 ./infra/cdk/deploy.sh                          # diff -> deploy -> warm invoke -> health/SSE through CloudFront
                                                # -> hostname on CloudFront (once bound).
+
+# 3. Release: deploy.sh ends by listing the feat/fix/perf commits production now
+#    runs that no release covers (scripts/unreleased.sh). If it lists any:
+scripts/release.sh                             # opens the chore(release) PR; version from git-cliff
+scripts/release.sh tag X.Y.Z                   # after the squash merge, on main: signed tag -> GitHub Release
 ```
+
+The version number tracks what production runs: a deploy that ships features
+or fixes is followed by a release, so GitHub's "Latest" release names the code
+users get. `release.sh` goes through a PR because the `main` ruleset takes no
+direct push; v1.0.0 to v1.1.0 sat for seven weeks while the one-step script
+could not run (2026-12-18).
 
 **Re-warm after anything that changes CACHE_VERSION** (a prompt, a city fact, the data,
 `table_notes`, `EVENT_SCHEMA_VERSION`): every cached starter is orphaned and
@@ -644,5 +655,5 @@ This repo follows the Raylytics Version Control Standard, tier 1, stack python. 
 - Commits follow Conventional Commits 1.0: `type(scope): subject`, subject at most 72 characters, imperative, no trailing period, then a body that says why. Types: feat, fix, perf, refactor, style, docs, test, build, ci, chore, revert. Scopes here: api, agent, data, grounding, rag, ui, eval, infra, lambda, monitoring, cache, ci, deps, release, docs, vc.
 - Never add `Co-Authored-By`, `Generated with`, or any AI byline; the commit-msg hook refuses them. Never use `--no-verify`. Never force-push `main`.
 - Secrets never enter the tree; `.env.example` lists the variables; gitleaks runs in pre-commit and CI.
-- Commands: `pre-commit install --hook-type pre-commit --hook-type commit-msg` once; lint `uv run ruff check . && uv run ruff format --check .`; test `uv run pytest -q` (data-bound tests skip without `data/`); release `scripts/release.sh X.Y.Z` (bumps `project.version` in `pyproject.toml`, regenerates CHANGELOG.md with git-cliff, tags `vX.Y.Z`; the AWS deploy is a separate step, see "Publishing to production").
+- Commands: `pre-commit install --hook-type pre-commit --hook-type commit-msg` once; lint `uv run ruff check . && uv run ruff format --check .`; test `uv run pytest -q` (data-bound tests skip without `data/`); release in two steps through a PR, `scripts/release.sh [X.Y.Z]` then, after the merge, `scripts/release.sh tag X.Y.Z` (bumps `project.version` in `pyproject.toml` and its line in `uv.lock`, regenerates CHANGELOG.md with git-cliff, tags `vX.Y.Z` on the merged release commit; release after each deploy that ships feat/fix, see "Publishing to production").
 - Do not commit `.claude/settings.local.json`, `QUEUE.md`, `HANDOFF*`, `.beads/`, scratch notes or session logs.
