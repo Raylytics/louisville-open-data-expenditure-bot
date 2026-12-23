@@ -1583,4 +1583,5 @@ def test_history_reaches_the_model_only_as_user_and_assistant_text(client, monke
 def test_a_malformed_question_is_an_error_event_not_a_crash(client, body):
     resp = client.post("/api/ask", json=body)
     assert resp.status_code == 200
-    assert _types(_events(resp)) == ["error"]
+    # the same short stream a body that is not JSON at all gets
+    assert _types(_events(resp)) == ["error", "done"]
