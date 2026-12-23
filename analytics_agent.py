@@ -1500,7 +1500,12 @@ def execute_sql_safe(con: duckdb.DuckDBPyConnection, sql: str) -> tuple[pd.DataF
     The query runs as one SELECT on its own cursor (connection-local state
     such as temp objects or settings never reaches the shared connection),
     and is interrupted after SQL_TIMEOUT_SECONDS."""
-    if BLOCKED_SQL.search(sql):
+    from data_model import _blank_literals
+
+    # Outside string literals and comments only: a payee named THE COPY SHOP
+    # INC or LOAD TRAINING LLC is a value, not an operation. What a statement
+    # does is _one_select's to judge; this list is a second line.
+    if BLOCKED_SQL.search(_blank_literals(sql)):
         raise ValueError("Query contains blocked operations")
     sql = fix_sql(sql)
     _one_select(con, sql)

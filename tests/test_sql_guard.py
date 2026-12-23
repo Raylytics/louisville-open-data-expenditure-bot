@@ -107,3 +107,15 @@ def test_the_in_memory_dev_connection_is_guarded_too():
         aa.execute_sql_safe(mem, "DROP TABLE expenditures")
     df, _ = aa.execute_sql_safe(mem, "SELECT x FROM expenditures")
     assert df.iloc[0, 0] == 1
+
+
+def test_names_that_contain_a_blocked_word_can_be_searched(con):
+    """The blocklist matched inside string literals, so questions about real
+    payees (THE COPY SHOP INC, LOAD TRAINING LLC, RAIN DROP PRODUCTS) failed
+    with "blocked operations". A literal is a value."""
+    for name in ("THE COPY SHOP INC", "LOAD TRAINING LLC", "RAIN DROP PRODUCTS", "Land Development Code Update"):
+        df, _ = aa.execute_sql_safe(con, f"SELECT COUNT(*) AS n FROM expenditures WHERE agency_canonical = '{name}'")
+        assert df.iloc[0, 0] == 0
+    # the operation itself, outside a literal, is still refused
+    with pytest.raises(ValueError):
+        aa.execute_sql_safe(con, "SELECT * FROM read_csv('/etc/hosts')")
