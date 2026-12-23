@@ -38,6 +38,17 @@ OUT=${LOU_OUTPUTS_FILE:-cdk.out/outputs.json}   # overridable so the test harnes
 DATA=${LOU_DATA_DIR:-../../data}
 [ -f "$DATA/lou.duckdb" ] || { echo "data/lou.duckdb missing — run: python data_model.py --materialize data/lou.duckdb"; exit 1; }
 [ -f "$DATA/rag_documents.duckdb" ] || { echo "data/rag_documents.duckdb missing — run: python rag.py ingest"; exit 1; }
+# The one fingerprint of the two files the image bakes; infra/preview.sh
+# computes it the same way when it builds the preview (louisville-open-data-3k9).
+data_fingerprint() { (cd "$DATA" && shasum -a 256 lou.duckdb rag_documents.duckdb) | shasum -a 256 | cut -c1-64; }
+# Clean = nothing staged or modified, and no untracked file under static/ or
+# cities/: Dockerfile.lambda copies those two folders whole, so an untracked
+# file there ships while DeployedSha names a commit without it, and the next
+# refresh, building from that commit, drops it (louisville-open-data-kqb).
+tree_clean() {
+  git -C ../.. diff --quiet && git -C ../.. diff --cached --quiet \
+    && [ -z "$(git -C ../.. status --porcelain --untracked-files=all -- static cities)" ]
+}
 
 # The CDK CLI (JS SDK) cannot drive the MFA prompt of the `lou` profile from
 # a script, and does not read the AWS CLI's cached session. Hand it the session
@@ -139,8 +150,8 @@ case "$STEP" in
       # A clean tree even here: the stack records HEAD as the deployed commit
       # and the monthly refresh rebuilds from it, so an uncommitted hotfix
       # would be rolled back by the next refresh.
-      git -C ../.. diff --quiet && git -C ../.. diff --cached --quiet \
-        || { echo "!! LOU_SKIP_PREVIEW=1 still needs a clean tree: commit the hotfix first (the refresh rebuilds from HEAD)"; exit 1; }
+      tree_clean \
+        || { echo "!! LOU_SKIP_PREVIEW=1 still needs a clean tree (untracked files under static/ and cities/ count): commit the hotfix first (the refresh rebuilds from HEAD)"; exit 1; }
       echo "!! LOU_SKIP_PREVIEW=1: deploying WITHOUT a local preview of $(git -C ../.. rev-parse --short HEAD)"
     else
       head=$(git -C ../.. rev-parse HEAD)
@@ -151,8 +162,8 @@ case "$STEP" in
         echo "!!      ./infra/preview.sh ok   then re-run this deploy.  Emergency bypass: LOU_SKIP_PREVIEW=1"
         exit 1
       fi
-      git -C ../.. diff --quiet && git -C ../.. diff --cached --quiet \
-        || { echo "!! working tree differs from the previewed commit; commit (and preview) first"; exit 1; }
+      tree_clean \
+        || { echo "!! working tree differs from the previewed commit (untracked files under static/ and cities/ count); commit (and preview) first"; exit 1; }
       echo "== previewed commit ${head:0:7} approved locally"
     fi
     # The image bakes the LOCAL data/lou.duckdb. On 2026-10-14 that silently
@@ -174,6 +185,18 @@ case "$STEP" in
         echo "!! no preview snapshot for this commit — re-run ./infra/preview.sh up, then ./infra/preview.sh ok"; exit 1
       fi
     else
+      # The image is built from the data on disk NOW; the snapshot describes
+      # the data the preview was built from. Different files are unpreviewed
+      # data, whatever their row counts (louisville-open-data-3k9).
+      previewed_data=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('data') or '')" "$SNAP")
+      if [ "$previewed_data" != "$(data_fingerprint)" ]; then
+        if [ "${LOU_SKIP_PREVIEW:-}" = "1" ]; then
+          echo "!! LOU_SKIP_PREVIEW=1: data/lou.duckdb or data/rag_documents.duckdb is not the data that was previewed"
+        else
+          echo "!! data/lou.duckdb or data/rag_documents.duckdb changed since the preview was built (or the preview predates the data check):"
+          echo "!! re-run ./infra/preview.sh up, then ./infra/preview.sh ok"; exit 1
+        fi
+      fi
       live_url=$(stack_out CloudFrontUrl) || exit 1
       live=""
       if [ -n "$live_url" ] && [ "$live_url" != "None" ]; then
