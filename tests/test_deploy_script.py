@@ -6,6 +6,7 @@ public hostname, an ordinary deploy that was not told about it must KEEP it —
 never synthesize a distribution without the alias and detach production.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -207,6 +208,16 @@ def test_cli_warnings_on_stderr_do_not_pollute_the_hostname(harness):
 REPO = SCRIPT.parent.parent.parent
 
 
+def data_fingerprint(lou: bytes = b"x", rag: bytes = b"x") -> str:
+    """What deploy.sh and preview.sh compute over the two data files
+    (`shasum -a 256 lou.duckdb rag_documents.duckdb | shasum -a 256`); the
+    defaults are the harness's one-byte placeholders."""
+    listing = (
+        f"{hashlib.sha256(lou).hexdigest()}  lou.duckdb\n{hashlib.sha256(rag).hexdigest()}  rag_documents.duckdb\n"
+    )
+    return hashlib.sha256(listing.encode()).hexdigest()
+
+
 def _head():
     return subprocess.check_output(["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip()
 
@@ -224,13 +235,14 @@ def marker():
             p.write_text(before)
 
 
-def _write_snapshot(snap, expenditures, cache_version, sha=None):
+def _write_snapshot(snap, expenditures, cache_version, sha=None, data=None):
     snap.write_text(
         json.dumps(
             {
                 "sha": sha or _head(),
                 "cache_version": cache_version,
                 "tables": {"expenditures": expenditures, "salary_data": 5},
+                "data": data or data_fingerprint(),
             }
         )
     )
@@ -244,9 +256,14 @@ def _live(expenditures=100, cache_version="aaaa1111"):
 
 
 def _clean_tree():
+    """The gate's own definition: nothing modified or staged, and no
+    untracked file under static/ or cities/ (louisville-open-data-kqb)."""
     return (
         subprocess.run(["git", "-C", str(REPO), "diff", "--quiet"]).returncode == 0
         and subprocess.run(["git", "-C", str(REPO), "diff", "--cached", "--quiet"]).returncode == 0
+        and not subprocess.check_output(
+            ["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=all", "--", "static", "cities"]
+        ).strip()
     )
 
 
@@ -271,10 +288,7 @@ def test_deploy_proceeds_with_a_marker_for_head(harness, marker):
     not this test's concern."""
     # The same two checks the gate makes: staged changes refuse a deploy too
     # (bd auto-stages .beads/issues.jsonl, which is how this was found).
-    if (
-        subprocess.run(["git", "-C", str(REPO), "diff", "--quiet"]).returncode != 0
-        or subprocess.run(["git", "-C", str(REPO), "diff", "--cached", "--quiet"]).returncode != 0
-    ):
+    if not _clean_tree():
         pytest.skip("working tree is dirty; the gate would (correctly) refuse")
     marker.write_text(_head() + "\n")
     proc, calls = harness("deploy")
@@ -381,6 +395,75 @@ def test_unreachable_production_warns_but_deploys(harness, approved):
     proc, _ = harness("deploy", env={"LIVE_URL": "https://live.test/", "LIVE_HEALTH": ""})
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "NOT checked" in proc.stdout
+
+
+def _clean_tree_apart_from(probe):
+    status = subprocess.check_output(
+        ["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=all", "--", "static", "cities"], text=True
+    )
+    rest = [line for line in status.splitlines() if not line.endswith(probe.name)]
+    return (
+        subprocess.run(["git", "-C", str(REPO), "diff", "--quiet"]).returncode == 0
+        and subprocess.run(["git", "-C", str(REPO), "diff", "--cached", "--quiet"]).returncode == 0
+        and not rest
+    )
+
+
+@pytest.fixture
+def untracked_static():
+    """An untracked file where Dockerfile.lambda copies whole folders."""
+    probe = REPO / "static" / "_untracked_gate_probe.js"
+    probe.write_text("// written and removed by tests/test_deploy_script.py\n")
+    yield probe
+    probe.unlink(missing_ok=True)
+
+
+def test_an_untracked_file_the_image_would_copy_refuses(harness, approved, untracked_static):
+    """louisville-open-data-kqb: the image copies static/ and cities/ whole, so
+    an untracked file there would ship under a DeployedSha that lacks it."""
+    proc, calls = harness("deploy", env=_live())
+    assert proc.returncode == 1 and "untracked files under static/ and cities/" in proc.stdout
+    assert not _cdk_args(calls)
+
+
+def test_the_emergency_bypass_refuses_an_untracked_file_too(harness, marker, untracked_static):
+    if not _clean_tree_apart_from(untracked_static):
+        pytest.skip("working tree is dirty; the bypass refuses a dirty tree anyway")
+    marker.unlink(missing_ok=True)
+    proc, calls = harness("deploy", env={**_live(), "LOU_SKIP_PREVIEW": "1"})
+    assert proc.returncode == 1 and "LOU_SKIP_PREVIEW=1 still needs a clean tree" in proc.stdout
+    assert not _cdk_args(calls)
+
+
+def test_data_changed_since_the_preview_refuses(harness, approved):
+    """louisville-open-data-3k9: the image bakes the data on disk at deploy
+    time; files other than the previewed ones are unpreviewed data."""
+    _write_snapshot(approved, expenditures=100, cache_version="aaaa1111", data=data_fingerprint(lou=b"older"))
+    proc, calls = harness("deploy", env=_live())
+    assert proc.returncode == 1 and "changed since the preview was built" in proc.stdout
+    assert not _cdk_args(calls)
+
+
+def test_a_snapshot_without_a_data_fingerprint_refuses(harness, approved):
+    snap = json.loads(approved.read_text())
+    del snap["data"]
+    approved.write_text(json.dumps(snap))
+    proc, calls = harness("deploy", env=_live())
+    assert proc.returncode == 1 and "predates the data check" in proc.stdout
+    assert not _cdk_args(calls)
+
+
+def test_the_emergency_bypass_only_warns_about_changed_data(harness, marker):
+    if not _clean_tree():
+        pytest.skip("working tree is dirty; the bypass refuses a dirty tree too")
+    marker.unlink(missing_ok=True)
+    _write_snapshot(REPO / ".preview-health.json", expenditures=100, cache_version="aaaa1111", data="0" * 64)
+    proc, _ = harness("deploy", env={**_live(), "LOU_SKIP_PREVIEW": "1"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (
+        "LOU_SKIP_PREVIEW=1: data/lou.duckdb or data/rag_documents.duckdb is not the data that was previewed"
+        in proc.stdout
+    )
 
 
 def test_snapshot_for_another_commit_refuses(harness, approved):

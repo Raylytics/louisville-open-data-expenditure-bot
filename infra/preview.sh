@@ -29,12 +29,20 @@ SNAP=.preview-health.json   # what the previewed image served; deploy.sh compare
 STEP=${1:-all}
 
 require() { command -v "$1" >/dev/null || { echo "!! $1 is required"; exit 1; }; }
+# Same definitions as infra/cdk/deploy.sh: what `ok` records, deploy checks.
+DATA=${LOU_DATA_DIR:-data}   # overridable so the test harness stays hermetic, as in deploy.sh
+data_fingerprint() { (cd "$DATA" && shasum -a 256 lou.duckdb rag_documents.duckdb) | shasum -a 256 | cut -c1-64; }
+tree_clean() {
+  git diff --quiet && git diff --cached --quiet \
+    && [ -z "$(git status --porcelain --untracked-files=all -- static cities)" ]
+}
 
 up() {
   require docker
   [ -f .env ] || { echo "!! .env with the LLM keys is required (gitignored; see CLAUDE.md)"; exit 1; }
   [ -f data/lou.duckdb ] || { echo "!! data/lou.duckdb missing — run: python data_model.py --materialize data/lou.duckdb"; exit 1; }
   [ -f data/rag_documents.duckdb ] || { echo "!! data/rag_documents.duckdb missing — run: python rag.py ingest"; exit 1; }
+  data=$(data_fingerprint)   # before the build copies the files in
   echo "== building $IMG from Dockerfile.lambda (the production image) for $(git rev-parse --short HEAD)"
   # A stale image must never be what gets previewed: remove the tag first, and
   # fail on the BUILD's status (the grep filter has its own, meaningless one).
@@ -74,8 +82,8 @@ PY
   # The commit the image was built from (+ "-dirty" for uncommitted changes):
   # `ok` refuses unless it is HEAD, so a container from an earlier commit can
   # never supply the numbers deploy.sh decides on (roborev 6026).
-  built=$(git rev-parse HEAD); git diff --quiet && git diff --cached --quiet || built="$built-dirty"
-  docker run -d --rm --name lou-preview-app --label "lou.sha=$built" --network "$NET" -p "127.0.0.1:$PORT:8000" \
+  built=$(git rev-parse HEAD); tree_clean || built="$built-dirty"
+  docker run -d --rm --name lou-preview-app --label "lou.sha=$built" --label "lou.data=$data" --network "$NET" -p "127.0.0.1:$PORT:8000" \
     --user 1000:1000 --read-only --tmpfs /tmp:rw,size=1g -m 1769m \
     --env-file .env \
     -e STATE_BACKEND=dynamodb -e STATE_TABLE=lou-state -e INTERACTIONS_TABLE=lou-interactions -e DYNAMODB_ENDPOINT_URL=http://lou-preview-dynamodb:8000 \
@@ -106,7 +114,7 @@ verify() {
 }
 
 ok() {
-  git diff --quiet && git diff --cached --quiet || { echo "!! working tree has uncommitted changes; commit first so the marker names what was previewed"; exit 1; }
+  tree_clean || { echo "!! working tree has uncommitted changes (or untracked files under static/ or cities/); commit first so the marker names what was previewed"; exit 1; }
   # The preview's own /api/health (row counts, cache_version) is recorded
   # with the marker: deploy.sh refuses to roll production's data back to an
   # older local artifact, or to orphan the warmed starters without re-warming
@@ -114,8 +122,10 @@ ok() {
   sha=$(git rev-parse HEAD)
   built=$(docker inspect -f '{{index .Config.Labels "lou.sha"}}' lou-preview-app 2>/dev/null || true)
   [ "$built" = "$sha" ] || { echo "!! the running preview was built from ${built:-an unknown commit}, not HEAD $sha — run \`$0 up\` (and verify) again"; exit 1; }
+  data=$(docker inspect -f '{{index .Config.Labels "lou.data"}}' lou-preview-app 2>/dev/null || true)
+  [ -n "$data" ] && [ "$data" = "$(data_fingerprint)" ] || { echo "!! data/lou.duckdb or data/rag_documents.duckdb changed since the preview was built — run \`$0 up\` (and verify) again"; exit 1; }
   curl -sf --max-time 10 "http://127.0.0.1:$PORT/api/health" \
-    | python3 -c "import json,sys; d=json.load(sys.stdin); json.dump({'sha': sys.argv[1], 'tables': d['tables'], 'cache_version': d.get('cache_version')}, open(sys.argv[2], 'w'))" "$sha" "$SNAP" \
+    | python3 -c "import json,sys; d=json.load(sys.stdin); json.dump({'sha': sys.argv[1], 'tables': d['tables'], 'cache_version': d.get('cache_version'), 'data': sys.argv[3]}, open(sys.argv[2], 'w'))" "$sha" "$SNAP" "$data" \
     || { echo "!! cannot read the preview's /api/health on :$PORT — run \`$0 up\` (the preview must be running for \`ok\`)"; exit 1; }
   echo "$sha" > "$MARK"
   echo "== previewed and approved: $sha  ->  ./infra/cdk/deploy.sh"
