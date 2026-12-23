@@ -370,6 +370,32 @@ def test_a_common_word_is_not_a_lead(con, monkeypatch):
     assert g.find_leads(con, [{"term": "Automotive", "why": "x"}], _cfg()) == []
 
 
+def test_a_lead_is_looked_up_as_a_name_not_a_topic(con):
+    """louisville-open-data-9as: a lead is a proper name. Looked up as a
+    topic it pulled in synonyms ('firefighter' -> fire) and substrings
+    ('Carp' -> Carpet Replacement; on the real data 'Ford' -> Affordable
+    Housing), and the answer named those as possibly connected."""
+    assert g.find_leads(con, [{"term": "Firefighter", "why": "x"}], _cfg()) == []
+    assert g.find_leads(con, [{"term": "Carp", "why": "x"}], _cfg()) == []
+    assert g.find_leads(con, [{"term": "Fleet", "why": "x"}], _cfg()) == []  # not FLEETONE
+    # whole words still match, whatever the casing or punctuation around them
+    assert [x["value"] for x in g.find_leads(con, [{"term": "seagrave", "why": "x"}], _cfg())] == [
+        "SEAGRAVE FIRE APPARATUS LLC"
+    ]
+    assert [x["value"] for x in g.find_leads(con, [{"term": "St John Center", "why": "x"}], _cfg())] == [
+        "ST JOHN CENTER INC"
+    ]
+
+
+def test_a_word_common_across_columns_is_not_a_lead(con, monkeypatch):
+    """'Fire' is one value in each of four columns (an agency, a category, a
+    payee, a fund): under the per-column cap everywhere, but a common word,
+    not a name."""
+    monkeypatch.setattr(g, "LEAD_TERM_MAX_TOTAL", 3)
+    assert g.find_leads(con, [{"term": "Fire", "why": "x"}], _cfg()) == []
+    assert g.find_leads(con, [{"term": "Seagrave", "why": "x"}], _cfg())
+
+
 def test_the_leads_block_marks_every_lead_unconfirmed(con):
     block = g.format_leads(g.find_leads(con, [{"term": "Seagrave", "why": "fire trucks"}], _cfg()))
     assert block.startswith("Possible leads (NOT part of the query result)")
