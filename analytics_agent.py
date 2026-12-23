@@ -1492,6 +1492,43 @@ def _one_select(con: duckdb.DuckDBPyConnection, sql: str) -> None:
     statements = con.extract_statements(sql)
     if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
         raise ValueError("Only a single SELECT query can be run")
+    # A SELECT can still call a table function with a side effect on the
+    # whole database (enable_logging: every later visitor's SQL is then
+    # readable from duckdb_logs) or read DuckDB's own system views. No answer
+    # needs either; the 838 golden and recorded eval queries use none.
+    try:
+        tree = json.loads(con.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])
+    except duckdb.Error:
+        tree = {"error": True}
+    if tree.get("error"):
+        raise ValueError("Query could not be checked")
+    for kind, name in _table_sources(tree):
+        if kind == "TABLE_FUNCTION" and name not in ALLOWED_TABLE_FUNCTIONS:
+            raise ValueError(f"Table function {name}() is not available")
+        if kind == "BASE_TABLE" and name.startswith(("duckdb_", "pragma_")):
+            raise ValueError(f"{name} is not available")
+
+
+# Table functions a question may need: number and date series, list unnesting.
+ALLOWED_TABLE_FUNCTIONS = frozenset({"range", "generate_series", "unnest"})
+
+
+def _table_sources(node) -> list:
+    """(type, lowercased name) of every table function and base table the
+    parsed statement reads, at any depth (CTEs, subqueries, joins)."""
+    found = []
+    if isinstance(node, dict):
+        kind = node.get("type")
+        if kind == "TABLE_FUNCTION":
+            found.append((kind, str((node.get("function") or {}).get("function_name") or "").lower()))
+        elif kind == "BASE_TABLE":
+            found.append((kind, str(node.get("table_name") or "").lower()))
+        for value in node.values():
+            found += _table_sources(value)
+    elif isinstance(node, list):
+        for value in node:
+            found += _table_sources(value)
+    return found
 
 
 def execute_sql_safe(con: duckdb.DuckDBPyConnection, sql: str) -> tuple[pd.DataFrame, str]:

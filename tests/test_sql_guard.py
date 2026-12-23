@@ -49,6 +49,12 @@ def _state(con):
         "SELECT 1 AS x; SELECT 2 AS y",
         "PRAGMA disable_optimizer",
         "CHECKPOINT",
+        "SELECT * FROM checkpoint()",
+        "SELECT * FROM truncate_duckdb_logs()",
+        "SELECT * FROM query('SELECT 1')",
+        "SELECT * FROM duckdb_settings()",
+        "SELECT * FROM duckdb_logs",
+        "WITH a AS (SELECT * FROM disable_logging()) SELECT * FROM a",
     ],
 )
 def test_generated_sql_cannot_change_the_shared_connection(con, attack):
@@ -71,6 +77,9 @@ def test_generated_sql_cannot_change_the_shared_connection(con, attack):
         "SELECT COALESCE(agency_canonical, 'TOTAL') AS agency_canonical, SUM(extended_amount) AS t "
         "FROM expenditures GROUP BY ROLLUP(agency_canonical)",
         "  SELECT 1 AS x;  ",
+        "SELECT y FROM generate_series(2023, 2025) g(y)",
+        "SELECT r.range AS n FROM range(3) r",
+        "SELECT unnest([1, 2, 3]) AS n",
     ],
 )
 def test_ordinary_queries_still_run(con, query):
@@ -119,3 +128,14 @@ def test_names_that_contain_a_blocked_word_can_be_searched(con):
     # the operation itself, outside a literal, is still refused
     with pytest.raises(ValueError):
         aa.execute_sql_safe(con, "SELECT * FROM read_csv('/etc/hosts')")
+
+
+def test_one_request_cannot_turn_on_logging_and_read_the_next_ones_queries(con):
+    """enable_logging is a table function, so it parses as a SELECT. Allowed,
+    it switched on query logging for the whole database, and a later request
+    read other visitors' SQL back from duckdb_logs."""
+    with pytest.raises(ValueError):
+        aa.execute_sql_safe(con, "SELECT * FROM enable_logging('QueryLog')")
+    assert con.execute("SELECT current_setting('enable_logging')").fetchone()[0] in (False, 0, "false")
+    with pytest.raises(ValueError):
+        aa.execute_sql_safe(con, "SELECT message FROM duckdb_logs")
