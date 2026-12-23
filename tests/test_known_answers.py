@@ -2943,7 +2943,8 @@ def test_the_prompt_states_the_eras_the_data_has():
     src = _app_source()
     assert 'The "Metro Government" names run FY2008-FY2022; FY2023 on uses the shorter names.' in src
     assert '"CARES" funds = COVID-19 relief (FY2021-FY2022).' in src
-    assert "From FY2023 on the table additionally populates cost_center (every row)" in src
+    assert "From FY2023 on the table additionally populates cost_center, project" in src
+    assert "cost_center is set on every FY2023+ row; grant_ only on FY2023-FY2025 rows." in src
     assert "2008-2017 data" not in src and "The 2018+ era" not in src
 
 

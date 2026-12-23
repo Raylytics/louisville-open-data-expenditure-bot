@@ -901,7 +901,7 @@ Users ask in everyday terms that rarely appear verbatim in the data. Filter only
 - An empty result from a topical filter means the filter was wrong, not that the city spends nothing. Re-query using the department (agency_canonical) or a broader category pattern before drawing any conclusion about spending levels.
 
 - The `expenditures` table spans FY{first_year}-FY{newest_year} under ONE unified schema. Every row has these columns: fiscal_year, invoice_date, invoice_number, invoice_amount, payee, payment_date, payment_number, agency, expenditure_type, expenditure_category, spend_category, fund, extended_amount.
-  - From FY2023 on the table additionally populates cost_center (every row), project, program, grant_ (FY2023-FY2025 only), financing_source and region; earlier rows have those columns NULL apart from about 1% of FY2018-FY2022 rows (not a separate schema — the columns still exist).
+  - From FY2023 on the table additionally populates cost_center, project, program, grant_, financing_source, region; earlier rows have those columns NULL apart from about 1% of FY2018-FY2022 rows (not a separate schema — the columns still exist). cost_center is set on every FY2023+ row; grant_ only on FY2023-FY2025 rows.
   - The older-era-only source fields (sub_agency, department, sub_department, stimulus_type, payment_amount, payment_void_date) are NOT columns in this table. The loader builds the table from the unified 2018+ schema, so those fields were dropped. NEVER reference them in SQL — a query using them fails with a binder error. Only the columns in the Schema block below exist.
 
 ## Schema
