@@ -831,7 +831,8 @@ def diagnose_filters(con, sql: str, cfg=None, question: str = "") -> list:
         if exact:
             # The literal is real, yet the query was empty. Two things can
             # still be said. (1) The SQL pinned a year the value has no rows
-            # in (fund = 'ARP' AND fiscal_year = 2025 — ARP ran FY2021-24).
+            # in (fund = 'ARP' AND fiscal_year = 2025 — the fund has rows
+            # only in FY2022; later ARPA money is Grant Fund, by cost_center).
             # (2) Its synonyms reach a wider family in the same column, so the
             # filter was the narrow corner of that family ('%Vehicle%' beside
             # 51 Automotive/Fleet/Truck categories). Otherwise the emptiness
