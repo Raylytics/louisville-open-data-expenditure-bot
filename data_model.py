@@ -734,7 +734,19 @@ CHART_COUNT_KEYWORDS = (
 # would mislabel those integer counts as currency. Everything not caught here
 # or by a count keyword falls to the integer-dtype signal, which is reliable in
 # this schema (dollar sums are ROUND()ed floats, counts are COUNT(*) integers).
-CHART_MONEY_KEYWORDS = ("spend", "amount", "salary", "invoice", "revenue", "cost", "dollar", "extended")
+# "allocation": capital_projects.Allocation is a whole-dollar integer, which
+# the integer-dtype signal would otherwise read as a count.
+CHART_MONEY_KEYWORDS = (
+    "spend",
+    "amount",
+    "salary",
+    "invoice",
+    "revenue",
+    "cost",
+    "dollar",
+    "extended",
+    "allocation",
+)
 
 
 def measure_kind(col_name, series=None) -> str:

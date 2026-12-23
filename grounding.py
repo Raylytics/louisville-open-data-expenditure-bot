@@ -396,6 +396,14 @@ def _token_predicate(token: str) -> tuple:
     return "val ILIKE ? ESCAPE '\\'", [f"%{_like_escape(token)}%"]
 
 
+def _name_predicate(name: str) -> tuple:
+    """(sql_predicate_on_val, params) matching a NAME as whole words: 'Ford'
+    finds 'FORD MOTOR CO', never 'Affordable Housing'; 'Carp' never 'Carpet'.
+    Boundaries are any non-alphanumeric character, so 'Yum! Brands' and
+    'St. John's' still match themselves (louisville-open-data-9as)."""
+    return "regexp_matches(val, ?)", [r"(?i)(^|[^a-z0-9])" + re.escape(name) + r"([^a-z0-9]|$)"]
+
+
 def _token_pattern_sql(column: str, token: str) -> str:
     """The same test written for the model's SQL, against a real column."""
     if len(token) <= BOUNDARY_TOKEN_LENGTH:
@@ -431,7 +439,9 @@ def _column_sizes(con) -> dict:
     }
 
 
-def lookup_terms(con, terms: list, cfg=None, per_group: int | None = None, only_synonyms: bool = False) -> list:
+def lookup_terms(
+    con, terms: list, cfg=None, per_group: int | None = None, only_synonyms: bool = False, names: bool = False
+) -> list:
     """Index matches for each term (and its synonyms).
 
     Returns [{term, tokens, table, column, total, values: [(val, weight, n)]}]
@@ -443,6 +453,10 @@ def lookup_terms(con, terms: list, cfg=None, per_group: int | None = None, only_
     only_synonyms: look up the term's synonyms but not the term itself — what
     the repair step needs to learn whether a literal that DID match is merely
     the narrow corner of a wider family.
+
+    names: each term is a proper name (the leads step): look it up alone,
+    with no synonyms, as whole words. A topic word wants its family
+    ('firefighter' -> fire); a name wants only itself.
     """
     if not terms or not _index_exists(con):
         return []
@@ -452,12 +466,12 @@ def lookup_terms(con, terms: list, cfg=None, per_group: int | None = None, only_
     primary = (getattr(cfg, "data_quality", None) or {}).get("table", "expenditures")
     per_term = []
     for term in terms:
-        tokens = [s for s in syn.get(term, []) if s != term]
+        tokens = [] if names else [s for s in syn.get(term, []) if s != term]
         if not only_synonyms:
             tokens = [term] + tokens
         if not tokens:
             continue
-        preds = [_token_predicate(t) for t in tokens]
+        preds = [(_name_predicate if names else _token_predicate)(t) for t in tokens]
         # Which tokens each value matched, so the block can say "also matched:
         # automotive, fleet" and build a covering pattern from real hits only.
         matched_expr = " || ".join(f"(CASE WHEN {sql} THEN '|' || ? ELSE '' END)" for sql, _ in preds)
@@ -831,7 +845,8 @@ def diagnose_filters(con, sql: str, cfg=None, question: str = "") -> list:
         if exact:
             # The literal is real, yet the query was empty. Two things can
             # still be said. (1) The SQL pinned a year the value has no rows
-            # in (fund = 'ARP' AND fiscal_year = 2025 — ARP ran FY2021-24).
+            # in (fund = 'ARP' AND fiscal_year = 2025 — the fund has rows
+            # only in FY2022; later ARPA money is Grant Fund, by cost_center).
             # (2) Its synonyms reach a wider family in the same column, so the
             # filter was the narrow corner of that family ('%Vehicle%' beside
             # 51 Automotive/Fleet/Truck categories). Otherwise the emptiness
@@ -959,8 +974,10 @@ def format_repair_hint(diagnoses: list, cfg=None, instruct: bool = True) -> str:
 THIN_PAYMENTS = 3
 LEADS_PER_TERM = 2
 MAX_LEADS = 8
-# A suggested name matching more values than this is a common word, not a name.
+# A suggested name matching more values than this in one column, or more than
+# LEAD_TERM_MAX_TOTAL across all of them, is a common word, not a name.
 LEAD_TERM_MAX_VALUES = 15
+LEAD_TERM_MAX_TOTAL = 45
 
 
 _NAME_MATCH_FUNCS = {"~~": "like", "~~*": "ilike"}  # LIKE / ILIKE in DuckDB's parse tree
@@ -979,13 +996,17 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
     send a person's name to the leads call.
 
     The WHERE clause is read as DuckDB parses it (json_serialize_sql), so the
-    count follows its AND/OR structure (roborev 7884, 7889): ORed patterns and
-    IN-list members are alternatives and add up, ANDed conditions narrow and
-    the smallest decides. A broad filter ANDed with a name that matched
-    nothing cannot hide it, and one missed spelling among alternatives
-    empties nothing. Conditions on anything but an indexed payments column
-    (a year, an amount, a negation) say nothing about names and are skipped;
-    an OR with such a branch is not a name search at all."""
+    count follows its AND/OR structure (roborev 7884, 7889). Each name
+    condition stands for the set of index values it matches, and the payments
+    are counted over that set (louisville-open-data-5nm): ORed patterns and
+    IN-list members are alternatives and unite, so a value two spellings both
+    find counts once; ANDed patterns on one column must all match a value and
+    intersect; ANDed conditions on different columns narrow and the smallest
+    decides. A broad filter ANDed with a name that matched nothing cannot hide
+    it, and one missed spelling among alternatives empties nothing.
+    Conditions on anything but an indexed payments column (a year, an amount,
+    a negation) say nothing about names and are skipped; an OR with such a
+    branch is not a name search at all."""
     primary = (getattr(cfg, "data_quality", None) or {}).get("table", "expenditures")
     if primary not in sql_tables(sql):
         return False
@@ -999,15 +1020,17 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
         r[0] for r in con.execute(f"SELECT DISTINCT col FROM {VALUE_INDEX_TABLE} WHERE tbl = ?", [primary]).fetchall()
     }
 
-    def matches(column: str, literal: str, like: bool, folded: bool = False) -> int:
+    def matches(column: str, literal: str, like: bool, folded: bool = False) -> dict:
+        """{(column, value): payments} for the index values the condition
+        matches."""
         # a LOWER/UPPER/TRIM-wrapped column compares regardless of case and
         # padding: the index keeps canonical casing (roborev 7896)
         test = "val ILIKE ?" if like else ("lower(trim(val)) = lower(trim(?))" if folded else "val = ?")
-        row = con.execute(
-            f"SELECT COALESCE(SUM(n), 0) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
+        rows = con.execute(
+            f"SELECT val, n FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
             [primary, column, literal],
-        ).fetchone()
-        return int(row[0] or 0)
+        ).fetchall()
+        return {(column, v): int(n or 0) for v, n in rows}
 
     def column_of(node) -> tuple[str | None, bool]:
         """(indexed column, wrapped in LOWER/UPPER/TRIM)."""
@@ -1032,17 +1055,40 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
         v = (node.get("value") or {}).get("value")
         return (v, folded) if isinstance(v, str) else (None, False)
 
-    def count(node) -> int | None:
-        """Payments the name conditions under this node allow; None when it
-        holds no name condition."""
+    def payments(values: dict) -> int:
+        return sum(values.values())
+
+    def count(node) -> dict | None:
+        """The index values the name conditions under this node allow, with
+        their payments; None when it holds no name condition."""
         kind = node.get("type")
         kids = node.get("children") or []
         if kind in ("CONJUNCTION_AND", "CONJUNCTION_OR"):
             vals = [count(k) for k in kids]
             if kind == "CONJUNCTION_OR":
-                return None if None in vals else sum(vals)
+                if any(v is None for v in vals):
+                    return None
+                united: dict = {}
+                for v in vals:
+                    united.update(v)
+                return united
             vals = [v for v in vals if v is not None]
-            return min(vals) if vals else None
+            if not vals:
+                return None
+            # patterns on one column must all match the same value; across
+            # columns nothing is known but that the narrowest bounds the rest
+            by_column: dict = {}
+            narrowing = []
+            for v in vals:
+                cols = {c for c, _ in v}
+                if len(cols) == 1:
+                    by_column.setdefault(cols.pop(), []).append(v)
+                else:
+                    narrowing.append(v)
+            for group in by_column.values():
+                keys = set(group[0]).intersection(*group[1:])
+                narrowing.append({k: group[0][k] for k in keys})
+            return min(narrowing, key=payments)
         if node.get("class") == "FUNCTION" and node.get("function_name") in _NAME_MATCH_FUNCS and len(kids) == 2:
             (col, _), (lit, _) = column_of(kids[0]), text_of(kids[1])
             return matches(col, lit, like=True) if col and lit is not None else None
@@ -1058,7 +1104,10 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
             (col, folded), lits = column_of(kids[0]), [text_of(k) for k in kids[1:]]
             if not col or not lits or any(lit is None for lit, _ in lits):
                 return None
-            return sum(matches(col, lit, like=False, folded=folded or f) for lit, f in lits)
+            members: dict = {}
+            for lit, f in lits:
+                members.update(matches(col, lit, like=False, folded=folded or f))
+            return members
         return None  # NOT, <>, ranges, numbers: nothing about names
 
     found = []
@@ -1069,7 +1118,7 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
             if isinstance(where, dict) and where:
                 v = count(where)
                 if v is not None:
-                    found.append(v)
+                    found.append(payments(v))
             for v in obj.values():
                 walk(v)
         elif isinstance(obj, list):
@@ -1093,8 +1142,15 @@ def find_leads(con, suggestions: list, cfg=None) -> list:
         term = str(s.get("term") or "").strip().lower()
         if len(term) < 3:
             continue
-        for g in lookup_terms(con, [term], cfg, per_group=LEADS_PER_TERM):
-            if g["table"] != primary or g["total"] > LEAD_TERM_MAX_VALUES:
+        groups = [g for g in lookup_terms(con, [term], cfg, per_group=LEADS_PER_TERM, names=True)]
+        groups = [g for g in groups if g["table"] == primary]
+        # a word common across columns is not a name, however few values
+        # each single column holds ('Capital' 171 values in all, 'Police' 69;
+        # names reach 35: 'Portland', 'NuLu' 16)
+        if sum(g["total"] for g in groups) > LEAD_TERM_MAX_TOTAL:
+            continue
+        for g in groups:
+            if g["total"] > LEAD_TERM_MAX_VALUES:
                 continue
             for val, weight, n in g["values"]:
                 key = (g["column"], val)
