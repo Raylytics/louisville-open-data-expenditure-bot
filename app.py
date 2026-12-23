@@ -1558,6 +1558,28 @@ def _sources_event(doc_hits: list, answer_text: str, send) -> list:
     return []
 
 
+# The browser sends the last 6 turns (3 exchanges); an answer is a few
+# hundred words. Anything past these bounds did not come from the page.
+HISTORY_MAX_TURNS = 6
+HISTORY_MAX_CHARS = 8000
+
+
+def _clean_history(raw) -> list:
+    """The conversation history as the model may see it: at most
+    HISTORY_MAX_TURNS plain-text turns whose role is user or assistant, each
+    cut to HISTORY_MAX_CHARS. The body is the visitor's to write, and the
+    providers treat a role-'system' message as instructions (the Claude path
+    folds it into the system prompt), so nothing else passes."""
+    if not isinstance(raw, list):
+        return []
+    turns = [
+        {"role": m["role"], "content": m["content"][:HISTORY_MAX_CHARS]}
+        for m in raw
+        if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)
+    ]
+    return turns[-HISTORY_MAX_TURNS:]
+
+
 def _sse_message(event_type: str, content: str) -> StreamingResponse:
     """Return a one-shot SSE stream carrying a single event + done.
 
@@ -1684,9 +1706,11 @@ async def ask(request: Request):
         body = await request.json()
     except Exception:
         return _sse_message("error", "Invalid request. Please refresh the page and try again.")
+    if not isinstance(body, dict) or not isinstance(body.get("question", ""), str):
+        return _sse_message("error", "Invalid request. Please refresh the page and try again.")
     question = body.get("question", "").strip()
     dev_mode = body.get("dev_mode", False)
-    history = body.get("history", [])  # list of {"role": "user"|"assistant", "content": "..."}
+    history = _clean_history(body.get("history"))  # [{"role": "user"|"assistant", "content": "..."}]
     # The browser's per-tab token (interactions.py); '' when absent or malformed.
     session_id = interactions.clean_session_id(body.get("session_id"))
     if not question:
