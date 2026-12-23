@@ -295,7 +295,7 @@ uv run python eval/run_eval.py --provider cerebras --label my-change   # real-mo
 
 ```bash
 pre-commit install --hook-type pre-commit --hook-type commit-msg   # once per clone
-uv run ruff check . && uv run ruff format --check .                # what the hook and CI run
+uvx pre-commit run --all-files                                     # what the hook and CI run (rewrites what it fixes)
 uv run pytest -q
 ```
 
