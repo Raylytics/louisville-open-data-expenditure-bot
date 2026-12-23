@@ -370,6 +370,32 @@ def test_a_common_word_is_not_a_lead(con, monkeypatch):
     assert g.find_leads(con, [{"term": "Automotive", "why": "x"}], _cfg()) == []
 
 
+def test_a_lead_is_looked_up_as_a_name_not_a_topic(con):
+    """louisville-open-data-9as: a lead is a proper name. Looked up as a
+    topic it pulled in synonyms ('firefighter' -> fire) and substrings
+    ('Carp' -> Carpet Replacement; on the real data 'Ford' -> Affordable
+    Housing), and the answer named those as possibly connected."""
+    assert g.find_leads(con, [{"term": "Firefighter", "why": "x"}], _cfg()) == []
+    assert g.find_leads(con, [{"term": "Carp", "why": "x"}], _cfg()) == []
+    assert g.find_leads(con, [{"term": "Fleet", "why": "x"}], _cfg()) == []  # not FLEETONE
+    # whole words still match, whatever the casing or punctuation around them
+    assert [x["value"] for x in g.find_leads(con, [{"term": "seagrave", "why": "x"}], _cfg())] == [
+        "SEAGRAVE FIRE APPARATUS LLC"
+    ]
+    assert [x["value"] for x in g.find_leads(con, [{"term": "St John Center", "why": "x"}], _cfg())] == [
+        "ST JOHN CENTER INC"
+    ]
+
+
+def test_a_word_common_across_columns_is_not_a_lead(con, monkeypatch):
+    """'Fire' is one value in each of four columns (an agency, a category, a
+    payee, a fund): under the per-column cap everywhere, but a common word,
+    not a name."""
+    monkeypatch.setattr(g, "LEAD_TERM_MAX_TOTAL", 3)
+    assert g.find_leads(con, [{"term": "Fire", "why": "x"}], _cfg()) == []
+    assert g.find_leads(con, [{"term": "Seagrave", "why": "x"}], _cfg())
+
+
 def test_the_leads_block_marks_every_lead_unconfirmed(con):
     block = g.format_leads(g.find_leads(con, [{"term": "Seagrave", "why": "fire trucks"}], _cfg()))
     assert block.startswith("Possible leads (NOT part of the query result)")
@@ -462,3 +488,40 @@ def test_a_name_wrapped_in_a_case_function_is_still_a_name_search(con):
     assert g.thin_name_match(con, listed, _cfg())
     real = "SELECT SUM(extended_amount) FROM expenditures WHERE UPPER(agency_canonical) = UPPER('louisville fire')"
     assert not g.thin_name_match(con, real, _cfg())
+
+
+def test_overlapping_ored_variants_of_one_name_count_once(con):
+    """louisville-open-data-5nm: two spellings that find the same value are
+    one name, not two. Adding their counts made FLEETONE's 2 payments 4, past
+    THIN_PAYMENTS, so a search the model widened with a variant lost its
+    leads (on the real data, '%kfc yum%' OR '%yum center%' for the arena)."""
+    ored = (
+        "SELECT SUM(extended_amount) FROM expenditures "
+        "WHERE payee_canonical ILIKE '%fleet%' OR payee_canonical = 'FLEETONE'"
+    )
+    assert con.execute(ored.replace("SUM(extended_amount)", "COUNT(*)")).fetchone()[0] == 2
+    assert g.thin_name_match(con, ored, _cfg())
+    listed = (
+        "SELECT SUM(extended_amount) FROM expenditures "
+        "WHERE LOWER(payee_canonical) IN ('fleetone', 'FLEETONE', ' FleetOne ')"
+    )
+    assert g.thin_name_match(con, listed, _cfg())
+
+
+def test_anded_words_on_one_column_must_match_the_same_value(con, monkeypatch):
+    """louisville-open-data-5nm: '%louisville%' AND '%works%' on one column
+    asks for one value holding both words. None does, so nothing matched;
+    the smaller branch (2 Public Works payments) is not what was searched."""
+    monkeypatch.setattr(g, "THIN_PAYMENTS", 1)
+    anded = (
+        "SELECT SUM(extended_amount) FROM expenditures "
+        "WHERE agency_canonical ILIKE '%louisville%' AND agency_canonical ILIKE '%works%'"
+    )
+    assert con.execute(anded.replace("SUM(extended_amount)", "COUNT(*)")).fetchone()[0] == 0
+    assert g.thin_name_match(con, anded, _cfg())
+    # across columns nothing ties the values together: the narrower decides
+    across = (
+        "SELECT SUM(extended_amount) FROM expenditures "
+        "WHERE agency_canonical = 'Louisville Fire' AND spend_category ILIKE '%automotive%'"
+    )
+    assert not g.thin_name_match(con, across, _cfg())
