@@ -2968,3 +2968,35 @@ def test_single_row_span_of_years_is_a_range_not_its_first_year():
     same = pd.DataFrame({"fiscal_year": [2026], "budget_fiscal_year": [2026], "total_spend": [1.0]})
     h = headline(same, "SELECT ... FROM expenditures", _FY_PERIOD)
     assert h["label"] == "FY2026 Total Spend" and "partial year" in h["context"]
+
+
+# ── The prompt's era years (louisville-open-data-wnr) ─────────────────────────
+# The data dictionary dated the long expenditure_type names "2008-2017", the
+# CARES funds "2020-2021" and the newer columns "2018+". The data says FY2008-22,
+# FY2021-22 and FY2023 on: a model filtering by era found nothing for five years.
+
+
+def test_the_prompt_states_the_eras_the_data_has():
+    src = _app_source()
+    assert 'The "Metro Government" names run FY2008-FY2022; FY2023 on uses the shorter names.' in src
+    assert '"CARES" funds = COVID-19 relief (FY2021-FY2022).' in src
+    assert "From FY2023 on the table additionally populates cost_center, project" in src
+    assert "cost_center is set on every FY2023+ row; grant_ only on FY2023-FY2025 rows." in src
+    assert "2008-2017 data" not in src and "The 2018+ era" not in src
+
+
+def test_the_era_years_in_the_prompt_match_the_data(con):
+    def years(where):
+        return con.execute(f"SELECT MIN(fiscal_year), MAX(fiscal_year) FROM expenditures WHERE {where}").fetchone()
+
+    assert years("expenditure_type LIKE 'Metro Government %'") == (2008, 2022)
+    assert years("expenditure_type IN ('Operating', 'Capital')")[0] == 2023
+    assert years("fund ILIKE '%CARES%'") == (2021, 2022)
+    fill = dict(
+        con.execute(
+            "SELECT fiscal_year >= 2023, AVG(CASE WHEN cost_center IS NULL THEN 0 ELSE 1 END) "
+            "FROM expenditures WHERE fiscal_year >= 2018 GROUP BY 1"
+        ).fetchall()
+    )
+    assert fill[True] == 1.0 and fill[False] < 0.02
+    assert years("grant_ IS NOT NULL AND fiscal_year >= 2023") == (2023, 2025)
