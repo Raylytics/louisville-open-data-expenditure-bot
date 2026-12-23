@@ -980,13 +980,17 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
     send a person's name to the leads call.
 
     The WHERE clause is read as DuckDB parses it (json_serialize_sql), so the
-    count follows its AND/OR structure (roborev 7884, 7889): ORed patterns and
-    IN-list members are alternatives and add up, ANDed conditions narrow and
-    the smallest decides. A broad filter ANDed with a name that matched
-    nothing cannot hide it, and one missed spelling among alternatives
-    empties nothing. Conditions on anything but an indexed payments column
-    (a year, an amount, a negation) say nothing about names and are skipped;
-    an OR with such a branch is not a name search at all."""
+    count follows its AND/OR structure (roborev 7884, 7889). Each name
+    condition stands for the set of index values it matches, and the payments
+    are counted over that set (louisville-open-data-5nm): ORed patterns and
+    IN-list members are alternatives and unite, so a value two spellings both
+    find counts once; ANDed patterns on one column must all match a value and
+    intersect; ANDed conditions on different columns narrow and the smallest
+    decides. A broad filter ANDed with a name that matched nothing cannot hide
+    it, and one missed spelling among alternatives empties nothing.
+    Conditions on anything but an indexed payments column (a year, an amount,
+    a negation) say nothing about names and are skipped; an OR with such a
+    branch is not a name search at all."""
     primary = (getattr(cfg, "data_quality", None) or {}).get("table", "expenditures")
     if primary not in sql_tables(sql):
         return False
@@ -1000,15 +1004,17 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
         r[0] for r in con.execute(f"SELECT DISTINCT col FROM {VALUE_INDEX_TABLE} WHERE tbl = ?", [primary]).fetchall()
     }
 
-    def matches(column: str, literal: str, like: bool, folded: bool = False) -> int:
+    def matches(column: str, literal: str, like: bool, folded: bool = False) -> dict:
+        """{(column, value): payments} for the index values the condition
+        matches."""
         # a LOWER/UPPER/TRIM-wrapped column compares regardless of case and
         # padding: the index keeps canonical casing (roborev 7896)
         test = "val ILIKE ?" if like else ("lower(trim(val)) = lower(trim(?))" if folded else "val = ?")
-        row = con.execute(
-            f"SELECT COALESCE(SUM(n), 0) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
+        rows = con.execute(
+            f"SELECT val, n FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
             [primary, column, literal],
-        ).fetchone()
-        return int(row[0] or 0)
+        ).fetchall()
+        return {(column, v): int(n or 0) for v, n in rows}
 
     def column_of(node) -> tuple[str | None, bool]:
         """(indexed column, wrapped in LOWER/UPPER/TRIM)."""
@@ -1033,17 +1039,40 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
         v = (node.get("value") or {}).get("value")
         return (v, folded) if isinstance(v, str) else (None, False)
 
-    def count(node) -> int | None:
-        """Payments the name conditions under this node allow; None when it
-        holds no name condition."""
+    def payments(values: dict) -> int:
+        return sum(values.values())
+
+    def count(node) -> dict | None:
+        """The index values the name conditions under this node allow, with
+        their payments; None when it holds no name condition."""
         kind = node.get("type")
         kids = node.get("children") or []
         if kind in ("CONJUNCTION_AND", "CONJUNCTION_OR"):
             vals = [count(k) for k in kids]
             if kind == "CONJUNCTION_OR":
-                return None if None in vals else sum(vals)
+                if any(v is None for v in vals):
+                    return None
+                united: dict = {}
+                for v in vals:
+                    united.update(v)
+                return united
             vals = [v for v in vals if v is not None]
-            return min(vals) if vals else None
+            if not vals:
+                return None
+            # patterns on one column must all match the same value; across
+            # columns nothing is known but that the narrowest bounds the rest
+            by_column: dict = {}
+            narrowing = []
+            for v in vals:
+                cols = {c for c, _ in v}
+                if len(cols) == 1:
+                    by_column.setdefault(cols.pop(), []).append(v)
+                else:
+                    narrowing.append(v)
+            for group in by_column.values():
+                keys = set(group[0]).intersection(*group[1:])
+                narrowing.append({k: group[0][k] for k in keys})
+            return min(narrowing, key=payments)
         if node.get("class") == "FUNCTION" and node.get("function_name") in _NAME_MATCH_FUNCS and len(kids) == 2:
             (col, _), (lit, _) = column_of(kids[0]), text_of(kids[1])
             return matches(col, lit, like=True) if col and lit is not None else None
@@ -1059,7 +1088,10 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
             (col, folded), lits = column_of(kids[0]), [text_of(k) for k in kids[1:]]
             if not col or not lits or any(lit is None for lit, _ in lits):
                 return None
-            return sum(matches(col, lit, like=False, folded=folded or f) for lit, f in lits)
+            members: dict = {}
+            for lit, f in lits:
+                members.update(matches(col, lit, like=False, folded=folded or f))
+            return members
         return None  # NOT, <>, ranges, numbers: nothing about names
 
     found = []
@@ -1070,7 +1102,7 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
             if isinstance(where, dict) and where:
                 v = count(where)
                 if v is not None:
-                    found.append(v)
+                    found.append(payments(v))
             for v in obj.values():
                 walk(v)
         elif isinstance(obj, list):
