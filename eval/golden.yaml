@@ -51,8 +51,11 @@
 - id: arp-total
   tags: [vocabulary, year]
   question: How much has Louisville spent from the American Rescue Plan?
+  # fund = 'ARP' holds only FY2022; from FY2023 ARPA is Grant Fund money with
+  # the ARP category in cost_center (louisville-open-data-xph).
   reference_sql: >
-    SELECT ROUND(SUM(extended_amount), 2) FROM expenditures WHERE fund = 'ARP' AND is_data_artifact = FALSE
+    SELECT ROUND(SUM(extended_amount), 2) FROM expenditures
+    WHERE (fund = 'ARP' OR cost_center LIKE '% ARP %' OR cost_center LIKE '% ARPA %') AND is_data_artifact = FALSE
   check: scalar
   answer_must_not_contain: ["$0", "no spending", "no records"]
 
