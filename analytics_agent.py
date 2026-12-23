@@ -1472,13 +1472,49 @@ def fix_sql(sql: str) -> str:
     return fixed
 
 
+# Generated SQL that runs longer than this is interrupted. Every real query
+# finishes in a second or two; a runaway one (a recursive CTE, a self cross
+# join) would otherwise hold db_lock and the Lambda for its full 120 s.
+SQL_TIMEOUT_SECONDS = float(os.environ.get("SQL_TIMEOUT_SECONDS", "20"))
+
+
+def _one_select(con: duckdb.DuckDBPyConnection, sql: str) -> None:
+    """Refuse anything but a single SELECT statement.
+
+    The serving connection is shared by every request, and a word blocklist
+    cannot see everything a statement does: a temp table or view named like a
+    real one shadows it, a temp macro redefines a function, SET changes how
+    later queries compute, and BEGIN leaves the connection in a failed
+    transaction. Each of those outlives the request that ran it and reaches
+    every later visitor (and the shared response cache). DuckDB's own parser
+    says what the text is; a ParserException propagates as it always did, so
+    the fix-up retry still sees the parser's message."""
+    statements = con.extract_statements(sql)
+    if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+        raise ValueError("Only a single SELECT query can be run")
+
+
 def execute_sql_safe(con: duckdb.DuckDBPyConnection, sql: str) -> tuple[pd.DataFrame, str]:
-    """Execute SQL and return (dataframe, formatted string). Raises on failure."""
+    """Execute SQL and return (dataframe, formatted string). Raises on failure.
+
+    The query runs as one SELECT on its own cursor (connection-local state
+    such as temp objects or settings never reaches the shared connection),
+    and is interrupted after SQL_TIMEOUT_SECONDS."""
     if BLOCKED_SQL.search(sql):
         raise ValueError("Query contains blocked operations")
     sql = fix_sql(sql)
+    _one_select(con, sql)
     pd.set_option("display.float_format", lambda x: f"{x:,.2f}")
-    result_df = con.execute(sql).fetchdf()
+    cur = con.cursor()
+    timer = threading.Timer(SQL_TIMEOUT_SECONDS, cur.interrupt)
+    timer.start()
+    try:
+        result_df = cur.execute(sql).fetchdf()
+    except duckdb.InterruptException:
+        raise TimeoutError(f"Query ran longer than {SQL_TIMEOUT_SECONDS:g}s and was stopped") from None
+    finally:
+        timer.cancel()
+        cur.close()
     # Ordered here rather than at render time so the table, the chart and the
     # text the model interprets all see the same rows in the same order — the
     # summary should lead with the largest figure too.
