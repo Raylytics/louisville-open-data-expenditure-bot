@@ -2694,6 +2694,10 @@ def test_json_safe_turns_every_missing_and_numpy_value_into_valid_json():
         ("total_spend", [1.5, 2.5], "money"),
         ("transaction_count", [3, 4], "count"),
         ("total_vendors", [3, 4], "count"),  # integer, no money word
+        # capital_projects.Allocation is whole dollars stored as an integer
+        # (louisville-open-data-nzv): money, not a count of 10,000,000 things
+        ("Allocation", [10_000_000, 2_500_000], "money"),
+        ("total_allocation", [10_000_000], "money"),
         ("pct_of_total", [0.25, 0.75], "number"),
         ("agency_canonical", ["A", "B"], "text"),
         ("month", ["2025-01", "2025-02"], "date"),
