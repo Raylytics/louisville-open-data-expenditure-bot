@@ -580,8 +580,9 @@ def test_the_apps_own_partial_marker_reaches_the_judge(monkeypatch):
         },
     )
     case = judge.render_case(judge.digest(_rec(events=evs)))
-    assert "2027" in case and "data through 2027-06-20" in case
-    assert "marked" in case and "partial" in case
+    # the year must arrive as a partial period, not just inside the date
+    # (a bare "2027" in case was satisfied by "data through 2027-06-20")
+    assert "the period(s) 2027 partial" in case and "data through 2027-06-20" in case
     assert "or that the case marks partial" in judge.build_system()
 
 
