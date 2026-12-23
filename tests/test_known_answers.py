@@ -689,17 +689,42 @@ def test_total_expenditure_rows(con):
     assert r[0] > 2_200_000
 
 
+# The filter the SQL prompt prescribes for ARPA questions: pinned in the prompt
+# text by the second test below and checked against the data by the first.
+ARPA_FILTER = "(fund = 'ARP' OR cost_center LIKE '% ARP %' OR cost_center LIKE '% ARPA %')"
+
+
 def test_arp_relief_money_is_labelled_the_way_the_prompt_says(con):
-    """The SQL prompt tells the model ARPA money lives under fund = 'ARP'.
-    That is a claim about the data: if a refresh renames the fund, the prompt
-    starts producing confident $0 answers about a real $37M program."""
+    """The SQL prompt tells the model where ARPA money lives. That is a claim
+    about the data, and it was wrong once: the prompt said fund = 'ARP', a fund
+    with rows only in FY2022 ($37.6M). From FY2023 the city books ARPA as
+    Grant Fund money with the ARP category in cost_center, so every ARPA
+    total missed about $220M (louisville-open-data-xph)."""
     funds = {r[0] for r in con.execute("SELECT DISTINCT fund FROM expenditures WHERE fund IS NOT NULL").fetchall()}
     assert "ARP" in funds, "fund 'ARP' vanished — the prompt's ARPA mapping is now wrong"
-    # matching the filter the prompt prescribes, artifact exclusion included
-    total = con.execute(
+    fund_only = con.execute(
         "SELECT SUM(extended_amount) FROM expenditures WHERE fund = 'ARP' AND is_data_artifact = FALSE"
     ).fetchone()[0]
-    assert total and total > 1_000_000, f"fund 'ARP' holds only {total}"
+    assert fund_only and fund_only > 1_000_000, f"fund 'ARP' holds only {fund_only}"
+    # the prescribed filter, artifact exclusion included, reaches the years
+    # after the fund stopped being used and far more money than the fund alone
+    by_year = dict(
+        con.execute(
+            f"SELECT fiscal_year, SUM(extended_amount) FROM expenditures "
+            f"WHERE {ARPA_FILTER} AND is_data_artifact = FALSE GROUP BY 1"
+        ).fetchall()
+    )
+    assert {2022, 2023, 2024, 2025} <= set(by_year), sorted(by_year)
+    assert sum(by_year.values()) > 3 * fund_only, by_year
+    # the grant award codes (ARP-0023-HCD, filled in FY2023-25 only) are a
+    # second label on the same money: the filter must already reach it, so
+    # adding grant_ to the prompt would change nothing (one $512 line aside)
+    granted, missed = con.execute(
+        f"SELECT SUM(extended_amount), SUM(extended_amount) FILTER (WHERE NOT COALESCE({ARPA_FILTER}, FALSE)) "
+        f"FROM expenditures WHERE grant_ LIKE '% ARP-%' AND is_data_artifact = FALSE"
+    ).fetchone()
+    assert granted and granted > 100_000_000, granted
+    assert (missed or 0) < 0.001 * granted, f"{missed} of {granted} in ARP- grants is outside the ARPA filter"
     # the spelling the model reaches for on its own must still match nothing,
     # or the mapping would be unnecessary and possibly double-counting
     assert not [f for f in funds if "american rescue" in f.lower()]
@@ -711,11 +736,23 @@ def test_arp_relief_money_is_labelled_the_way_the_prompt_says(con):
 def test_the_arp_mapping_is_pinned_in_the_prompt_itself():
     """The data claim above is only useful if the prompt still makes it."""
     src = _app_source()
-    assert "the fund value is the bare string 'ARP'" in src
-    assert "fund = 'CARES Coronavirus Relief Fund (CRF)'" in src
-    # the prescribed filter must exclude artifacts, like the adjacent bullets
     bullet = [ln for ln in src.splitlines() if "ARPA / ARP / American Rescue Plan" in ln]
-    assert bullet and "is_data_artifact = FALSE" in bullet[0]
+    assert len(bullet) == 1
+    assert ARPA_FILTER in bullet[0], "the prompt's ARPA filter changed: update ARPA_FILTER and re-check it on the data"
+    assert "fund = 'CARES Coronavirus Relief Fund (CRF)'" in bullet[0]
+    # the prescribed filter must exclude artifacts, like the adjacent bullets
+    assert "is_data_artifact = FALSE" in bullet[0]
+
+
+def test_the_golden_arp_case_uses_the_prompts_filter():
+    """The eval scores answers against reference SQL. When the reference used
+    fund = 'ARP' alone, it graded the under-count as correct."""
+    import yaml
+
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval", "golden.yaml")) as f:
+        cases = {c["id"]: c for c in yaml.safe_load(f)}
+    ref = cases["arp-total"]["reference_sql"]
+    assert ARPA_FILTER in " ".join(ref.split())
 
 
 def test_prompt_topic_mappings_name_values_that_exist(con):
