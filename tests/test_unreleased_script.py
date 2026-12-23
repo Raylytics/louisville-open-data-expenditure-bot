@@ -87,3 +87,43 @@ def test_without_any_tag_it_says_how_to_start(tmp_path):
     _git(tmp_path, "init", "-q")
     _commit(tmp_path, "feat(api): first")
     assert "no vX.Y.Z tag yet" in _run(tmp_path)
+
+
+def test_a_type_word_later_in_the_subject_or_the_phrase_in_prose_is_not_a_change(tmp_path):
+    """louisville-open-data-cqg: the subject pattern matched anywhere after
+    the sha, and --grep matched BREAKING CHANGE anywhere in the message, so
+    commits git-cliff ignores were listed (and a follow-up release.sh then
+    found nothing to bump)."""
+    _git(tmp_path, "init", "-q")
+    _commit(tmp_path, "feat(api): first")
+    _git(tmp_path, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+    _commit(tmp_path, "chore: tidy the fix: helper notes")
+    _commit(tmp_path, "test(ci): cover the perf: path")
+    _git(
+        tmp_path,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "docs: explain releases",
+        "-m",
+        "A BREAKING CHANGE footer bumps the major version.",
+    )
+    assert _run(tmp_path) == ""
+
+
+def test_the_hyphenated_breaking_change_footer_counts(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _commit(tmp_path, "feat(api): first")
+    _git(tmp_path, "tag", "-a", "v1.0.0", "-m", "v1.0.0")
+    _git(
+        tmp_path,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "refactor(data): rename the summary tables",
+        "-m",
+        "BREAKING-CHANGE: queries naming summary_* must change",
+    )
+    assert "  - refactor(data): rename the summary tables" in _run(tmp_path)
