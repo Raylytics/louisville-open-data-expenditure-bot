@@ -1020,28 +1020,29 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
         r[0] for r in con.execute(f"SELECT DISTINCT col FROM {VALUE_INDEX_TABLE} WHERE tbl = ?", [primary]).fetchall()
     }
 
-    def matches(column: str, literal: str, like: bool, folded: bool = False) -> dict:
-        """{(column, value): payments} for the index values the condition
-        matches."""
+    def matches(ref: tuple, literal: str, like: bool, folded: bool = False) -> dict:
+        """{(ref, value): payments} for the index values the condition
+        matches; ref is (qualifier, column)."""
         # a LOWER/UPPER/TRIM-wrapped column compares regardless of case and
         # padding: the index keeps canonical casing (roborev 7896)
         test = "val ILIKE ?" if like else ("lower(trim(val)) = lower(trim(?))" if folded else "val = ?")
         rows = con.execute(
             f"SELECT val, n FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND col = ? AND {test}",
-            [primary, column, literal],
+            [primary, ref[1], literal],
         ).fetchall()
-        return {(column, v): int(n or 0) for v, n in rows}
+        return {(ref, v): int(n or 0) for v, n in rows}
 
-    def column_of(node) -> tuple[str | None, bool]:
-        """(indexed column, wrapped in LOWER/UPPER/TRIM)."""
+    def column_of(node) -> tuple[tuple | None, bool]:
+        """((qualifier, indexed column), wrapped in LOWER/UPPER/TRIM). The
+        qualifier keeps a.col and b.col of a self-join apart (roborev 8923)."""
         folded = node.get("class") == "FUNCTION" and (node.get("function_name") or "").lower() in _COLUMN_WRAPPERS
         if folded:
             kids = node.get("children") or []
             node = kids[0] if len(kids) == 1 else {}
         if node.get("class") != "COLUMN_REF":
             return None, False
-        col = (node.get("column_names") or [None])[-1]
-        return (col, folded) if col in indexed else (None, False)
+        names = node.get("column_names") or [None]
+        return ((".".join(names[:-1]), names[-1]), folded) if names[-1] in indexed else (None, False)
 
     def text_of(node) -> tuple[str | None, bool]:
         """(string literal, wrapped in LOWER/UPPER/TRIM): UPPER('x') names a
@@ -1075,8 +1076,9 @@ def thin_name_match(con, sql: str, cfg=None) -> bool:
             vals = [v for v in vals if v is not None]
             if not vals:
                 return None
-            # patterns on one column must all match the same value; across
-            # columns nothing is known but that the narrowest bounds the rest
+            # patterns on one column (of one table alias) must all match the
+            # same value; across columns nothing is known but that the
+            # narrowest bounds the rest
             by_column: dict = {}
             narrowing = []
             for v in vals:

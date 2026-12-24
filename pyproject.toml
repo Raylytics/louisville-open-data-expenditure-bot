@@ -1,6 +1,6 @@
 [project]
 name = "louisville-open-data-expenditure-bot"
-version = "1.1.0"
+version = "1.1.1"
 description = "Lou: an agentic analytics assistant over Louisville Metro open data"
 readme = "README.md"
 requires-python = ">=3.12"
