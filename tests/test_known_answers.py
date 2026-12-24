@@ -2989,6 +2989,21 @@ def test_the_prompt_states_the_eras_the_data_has():
     assert "2008-2017 data" not in src and "The 2018+ era" not in src
 
 
+ERA_COLUMNS = ("cost_center", "project", "program", "grant_", "financing_source", "region")
+
+
+def test_the_schema_block_states_the_same_eras_as_the_prompt():
+    """roborev 8964: {schema_desc} carries the city.yaml column notes, which
+    still said '2018+ data only' a few lines below the corrected prompt."""
+    from city_config import load_city_config
+
+    notes = load_city_config().data_dictionary["expenditures"]["columns"]
+    for col in ERA_COLUMNS:
+        assert "2018+" not in notes[col] and "FY2023" in notes[col], col
+    assert "set on every row from FY2023" in notes["cost_center"]
+    assert "FY2023-FY2025 rows" in notes["grant_"]
+
+
 def test_the_era_years_in_the_prompt_match_the_data(con):
     def years(where):
         return con.execute(f"SELECT MIN(fiscal_year), MAX(fiscal_year) FROM expenditures WHERE {where}").fetchone()
@@ -2996,11 +3011,15 @@ def test_the_era_years_in_the_prompt_match_the_data(con):
     assert years("expenditure_type LIKE 'Metro Government %'") == (2008, 2022)
     assert years("expenditure_type IN ('Operating', 'Capital')")[0] == 2023
     assert years("fund ILIKE '%CARES%'") == (2021, 2022)
-    fill = dict(
-        con.execute(
-            "SELECT fiscal_year >= 2023, AVG(CASE WHEN cost_center IS NULL THEN 0 ELSE 1 END) "
-            "FROM expenditures WHERE fiscal_year >= 2018 GROUP BY 1"
-        ).fetchall()
-    )
-    assert fill[True] == 1.0 and fill[False] < 0.02
+    # each era-column claim (prompt and schema notes): NULL through FY2017,
+    # under 1% of FY2018-FY2022 rows, present from FY2023 (roborev 8964)
+    era = "CASE WHEN fiscal_year <= 2017 THEN 0 WHEN fiscal_year <= 2022 THEN 1 ELSE 2 END"
+    filled = ", ".join(f'AVG(CASE WHEN "{c}" IS NULL THEN 0 ELSE 1 END)' for c in ERA_COLUMNS)
+    fill = {
+        r[0]: dict(zip(ERA_COLUMNS, r[1:]))
+        for r in con.execute(f"SELECT {era}, {filled} FROM expenditures GROUP BY 1").fetchall()
+    }
+    for col in ERA_COLUMNS:
+        assert fill[0][col] == 0 and fill[1][col] < 0.01 and fill[2][col] > 0, col
+    assert fill[2]["cost_center"] == 1.0
     assert years("grant_ IS NOT NULL AND fiscal_year >= 2023") == (2023, 2025)
