@@ -525,3 +525,23 @@ def test_anded_words_on_one_column_must_match_the_same_value(con, monkeypatch):
         "WHERE agency_canonical = 'Louisville Fire' AND spend_category ILIKE '%automotive%'"
     )
     assert not g.thin_name_match(con, across, _cfg())
+
+
+def test_the_same_column_on_two_sides_of_a_self_join_is_not_intersected(con, monkeypatch):
+    """roborev 8923: a.agency = 'Louisville Fire' AND b.agency = 'Public Works
+    & Assets' filters two rows, not one value holding both. Read as one
+    column, the empty intersection called this a thin search and sent it to
+    the leads call; each side found plenty, so it is not thin. ANDed
+    patterns on the same alias still ask one value to hold both."""
+    monkeypatch.setattr(g, "THIN_PAYMENTS", 1)
+    both = (
+        "SELECT a.payee_canonical FROM expenditures a JOIN expenditures b ON a.fund = b.fund "
+        "WHERE a.agency_canonical = 'Louisville Fire' AND b.agency_canonical = 'Public Works & Assets'"
+    )
+    assert con.execute(both.replace("a.payee_canonical", "COUNT(*)", 1)).fetchone()[0] > 0
+    assert not g.thin_name_match(con, both, _cfg())
+    same_alias = (
+        "SELECT SUM(a.extended_amount) FROM expenditures a "
+        "WHERE a.agency_canonical ILIKE '%louisville%' AND a.agency_canonical ILIKE '%works%'"
+    )
+    assert g.thin_name_match(con, same_alias, _cfg())
