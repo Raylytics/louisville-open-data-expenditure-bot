@@ -3023,3 +3023,31 @@ def test_the_era_years_in_the_prompt_match_the_data(con):
         assert fill[0][col] == 0 and fill[1][col] < 0.01 and fill[2][col] > 0, col
     assert fill[2]["cost_center"] == 1.0
     assert years("grant_ IS NOT NULL AND fiscal_year >= 2023") == (2023, 2025)
+
+
+def test_the_schema_says_fiscal_year_is_the_budget_year():
+    """louisville-open-data-j86: fiscal_year is the year a payment is charged
+    to, and payment_date can run past it; the notes say which to use."""
+    from city_config import load_city_config
+
+    notes = load_city_config().data_dictionary["expenditures"]["columns"]
+    assert (
+        "budget year" in notes["fiscal_year"] and "payment_date for calendar years and months" in notes["fiscal_year"]
+    )
+    assert "calendar-year and month questions" in notes["payment_date"]
+
+
+def test_payments_dated_after_their_fiscal_year_match_the_note(con):
+    """The fiscal_year note's claims: payments dated after their fiscal year
+    ended occur in FY2008-FY2017 and FY2022 only, about 3% of all lines, and
+    almost all within three months (Dec-1 data: 74,549 lines, 99.4% by
+    September)."""
+    late = "payment_date > make_date(fiscal_year, 6, 30)"
+    years = {r[0] for r in con.execute(f"SELECT DISTINCT fiscal_year FROM expenditures WHERE {late}").fetchall()}
+    assert years == set(range(2008, 2018)) | {2022}
+    n, total = con.execute(f"SELECT COUNT(*) FILTER (WHERE {late}), COUNT(*) FROM expenditures").fetchone()
+    assert 0.02 < n / total < 0.05
+    within = con.execute(
+        f"SELECT COUNT(*) FROM expenditures WHERE {late} AND payment_date <= make_date(fiscal_year, 9, 30)"
+    ).fetchone()[0]
+    assert within / n > 0.99

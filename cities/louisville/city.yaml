@@ -524,12 +524,12 @@ dictionary:
       is_offsetting: Offsetting Entry
       is_data_artifact: Data Artifact
     columns:
-      fiscal_year: The fiscal year of the expenditure (July-June cycle). Integer.
+      fiscal_year: The fiscal year (July-June) the payment is charged to, i.e. the budget year. In FY2008-FY2017 and FY2022 about 3% of a year's payments are dated after it ended, almost all by September, so use fiscal_year for fiscal-year questions and payment_date for calendar years and months. Integer.
       invoice_date: Date the invoice was issued.
       invoice_number: Unique identifier for the invoice.
       invoice_amount: Total dollar amount on the invoice.
       payee: Vendor or recipient name.
-      payment_date: Date payment was issued.
+      payment_date: Date payment was issued. Use it for calendar-year and month questions; it can fall up to about three months after the end of the row's fiscal_year.
       payment_number: Unique identifier for the payment/check.
       payment_amount: Total check amount (present only in raw source files; NOT a column in the queryable expenditures table).
       payment_void_date: Date payment was voided, if applicable (present only in raw source files; NOT a column in the queryable expenditures table).
