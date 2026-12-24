@@ -396,6 +396,20 @@ def test_a_word_common_across_columns_is_not_a_lead(con, monkeypatch):
     assert g.find_leads(con, [{"term": "Seagrave", "why": "x"}], _cfg())
 
 
+def test_matches_in_a_large_entity_column_count_toward_the_common_word_cap(con, monkeypatch):
+    """roborev 8941: lookup_terms leaves out an entity column (payees) where a
+    word matches many values, so summing only the groups it returned let a
+    common word through. On the real data 'Police' (48 of its 69 matches in
+    payees) and 'Fire' (117 of 155) came back as leads. Here payees are made
+    an entity column the word overflows: 'Fire' still matches 4 values in
+    all, over a cap of 3."""
+    monkeypatch.setattr(g, "LEAD_TERM_MAX_TOTAL", 3)
+    monkeypatch.setattr(g, "ENTITY_COLUMN_MAX_MATCHES", 0)
+    monkeypatch.setattr(g, "_column_sizes", lambda c: {("expenditures", "payee_canonical"): 10**6})
+    assert all(x["column"] != "payee_canonical" for x in g.lookup_terms(con, ["fire"], _cfg(), names=True))
+    assert g.find_leads(con, [{"term": "Fire", "why": "x"}], _cfg()) == []
+
+
 def test_the_leads_block_marks_every_lead_unconfirmed(con):
     block = g.format_leads(g.find_leads(con, [{"term": "Seagrave", "why": "fire trucks"}], _cfg()))
     assert block.startswith("Possible leads (NOT part of the query result)")
@@ -525,3 +539,23 @@ def test_anded_words_on_one_column_must_match_the_same_value(con, monkeypatch):
         "WHERE agency_canonical = 'Louisville Fire' AND spend_category ILIKE '%automotive%'"
     )
     assert not g.thin_name_match(con, across, _cfg())
+
+
+def test_the_same_column_on_two_sides_of_a_self_join_is_not_intersected(con, monkeypatch):
+    """roborev 8923: a.agency = 'Louisville Fire' AND b.agency = 'Public Works
+    & Assets' filters two rows, not one value holding both. Read as one
+    column, the empty intersection called this a thin search and sent it to
+    the leads call; each side found plenty, so it is not thin. ANDed
+    patterns on the same alias still ask one value to hold both."""
+    monkeypatch.setattr(g, "THIN_PAYMENTS", 1)
+    both = (
+        "SELECT a.payee_canonical FROM expenditures a JOIN expenditures b ON a.fund = b.fund "
+        "WHERE a.agency_canonical = 'Louisville Fire' AND b.agency_canonical = 'Public Works & Assets'"
+    )
+    assert con.execute(both.replace("a.payee_canonical", "COUNT(*)", 1)).fetchone()[0] > 0
+    assert not g.thin_name_match(con, both, _cfg())
+    same_alias = (
+        "SELECT SUM(a.extended_amount) FROM expenditures a "
+        "WHERE a.agency_canonical ILIKE '%louisville%' AND a.agency_canonical ILIKE '%works%'"
+    )
+    assert g.thin_name_match(con, same_alias, _cfg())
