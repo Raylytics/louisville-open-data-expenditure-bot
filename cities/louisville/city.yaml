@@ -541,13 +541,13 @@ dictionary:
       expenditure_category: Category of expenditure.
       spend_category: Detailed spend classification.
       stimulus_type: Federal stimulus funding type, if applicable (present only in raw source files; NOT a column in the queryable expenditures table).
-      cost_center: Organizational cost center code and name (2018+ data only).
-      project: Project name or code (2018+ data only).
-      program: Program name or code (2018+ data only).
-      grant_: Grant identifier and description (2018+ data only).
+      cost_center: Organizational cost center code and name (set on every row from FY2023; earlier rows NULL apart from under 1% of FY2018-FY2022).
+      project: Project name or code (FY2023 on; earlier rows NULL apart from under 1% of FY2018-FY2022).
+      program: Program name or code (FY2023 on; earlier rows NULL apart from under 1% of FY2018-FY2022).
+      grant_: Grant identifier and description (FY2023-FY2025 rows; earlier rows NULL apart from under 1% of FY2018-FY2022).
       fund: Funding source (e.g., General Fund, Grant Fund, Capital Project Fund).
-      financing_source: Specific financing source detail (2018+ data only).
-      region: Council district or geographic region (2018+ data only).
+      financing_source: Specific financing source detail (FY2023 on; earlier rows NULL apart from under 1% of FY2018-FY2022).
+      region: Council district or geographic region (FY2023 on; earlier rows NULL apart from under 1% of FY2018-FY2022).
       extended_amount: Distributed/allocated amount for this line item. Use this for spend analysis.
       agency_canonical: Normalized agency name. Use this instead of 'agency' for aggregations to avoid
         duplicate entities from naming variations.
