@@ -49,8 +49,12 @@ if [ "$MODE" = tag ]; then
     if [ "$subject" = "chore(release): $TAG" ] || [[ "$subject" == "chore(release): $TAG ("* ]]; then commit="${line%% *}"; break; fi
   done < <(git log -n 200 --format='%H %s')
   [ -n "$commit" ] || die "no 'chore(release): $TAG' commit on main: merge the release PR, pull, then run this again"
-  section="$(git show "$commit:CHANGELOG.md" 2>/dev/null | awk -v h="## [$VERSION]" 'index($0, h) == 1 {on = 1; next} on && /^## \[/ {exit} on {print}')"
-  git show "$commit:CHANGELOG.md" 2>/dev/null | grep -q "^## \[$VERSION\]" || die "CHANGELOG.md at ${commit:0:7} has no $VERSION entry"
+  # Read once and searched from here-strings: piping git show into a reader
+  # that stops early (awk's exit, grep -q) kills git show with SIGPIPE once
+  # the file outgrows the pipe buffer, and pipefail makes that a failure.
+  changelog="$(git show "$commit:CHANGELOG.md" 2>/dev/null)" || die "CHANGELOG.md is missing at ${commit:0:7}"
+  grep -q "^## \[$VERSION\]" <<<"$changelog" || die "CHANGELOG.md at ${commit:0:7} has no $VERSION entry"
+  section="$(awk -v h="## [$VERSION]" 'index($0, h) == 1 {on = 1; next} on && /^## \[/ {exit} on {print}' <<<"$changelog")"
   # The tag covers every commit up to the release commit, but its notes were
   # written when the release PR was opened: a feat or fix merged while that PR
   # was open would ship with no note (roborev 8609). Ask git-cliff what the
@@ -59,7 +63,7 @@ if [ "$MODE" = tag ]; then
   expected="$(git cliff "${prev:+$prev..}$commit" 2>/dev/null)" || die "git cliff ${prev:+$prev..}$commit failed"
   missing=""
   for id in $(printf '%s\n' "$expected" | grep -oE '\[[0-9a-f]{7}\]\(' | tr -d '[](' | sort -u); do
-    printf '%s\n' "$section" | grep -q "\[$id\]" || missing="$missing $id"
+    grep -q "\[$id\]" <<<"$section" || missing="$missing $id"
   done
   [ -z "$missing" ] || die "commits merged after the $TAG release PR was opened are not in its notes:$missing. Do not tag this commit: run scripts/release.sh again for the next version (its notes cover everything since ${prev:-the start}) and drop the untagged $VERSION entry in that PR"
   git tag -s -a "$TAG" -m "$TAG" "$commit"
