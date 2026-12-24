@@ -1144,13 +1144,18 @@ def find_leads(con, suggestions: list, cfg=None) -> list:
         term = str(s.get("term") or "").strip().lower()
         if len(term) < 3:
             continue
-        groups = [g for g in lookup_terms(con, [term], cfg, per_group=LEADS_PER_TERM, names=True)]
-        groups = [g for g in groups if g["table"] == primary]
         # a word common across columns is not a name, however few values
         # each single column holds ('Capital' 171 values in all, 'Police' 69;
-        # names reach 35: 'Portland', 'NuLu' 16)
-        if sum(g["total"] for g in groups) > LEAD_TERM_MAX_TOTAL:
+        # names reach 35: 'Portland', 'NuLu' 16). Counted over every column,
+        # the payees lookup_terms leaves out included (roborev 8941).
+        pred, ps = _name_predicate(term)
+        everywhere = con.execute(
+            f"SELECT COUNT(*) FROM {VALUE_INDEX_TABLE} WHERE tbl = ? AND ({pred})", [primary, *ps]
+        ).fetchone()[0]
+        if everywhere > LEAD_TERM_MAX_TOTAL:
             continue
+        groups = [g for g in lookup_terms(con, [term], cfg, per_group=LEADS_PER_TERM, names=True)]
+        groups = [g for g in groups if g["table"] == primary]
         for g in groups:
             if g["total"] > LEAD_TERM_MAX_VALUES:
                 continue
