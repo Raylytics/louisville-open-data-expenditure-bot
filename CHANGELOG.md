@@ -5,6 +5,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries are generated from Conventional Commits by [git-cliff](https://git-cliff.org).
 
+
+## [1.1.1] - 2026-12-24
+
+### Fixed
+
+- **release:** Cut releases through a PR and flag unreleased deploys (#32) ([9535dd5](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/9535dd5bcb9d52cf5863e4ef4951335c5854ce75))
+- **agent:** Count ARPA money booked under Grant Fund cost centers (#33) ([5a9e5bf](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/5a9e5bfad4580d50c4b1376a2432a9da99bfa268))
+- **agent:** Give the prompt's data dictionary the eras the data has (#40) ([eda5fa0](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/eda5fa059e4b8a55b9eef12066c94098fa4884e4))
+- **grounding:** Count a thin search over the values it matched (#34) ([dfb867f](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/dfb867f33dcef1399bdd5a7ee6095b75319c5b24))
+- **grounding:** Look leads up as whole-word names, not topics (#39) ([fd361a7](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/fd361a75a876edbc7f4c106800437a9c719e3cdb))
+- **data:** Format capital project allocations as dollars (#41) ([d1504b5](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/d1504b5f2f279a949aec642c11dce55ac6012a71))
+- **infra:** Refuse untracked image files and unpreviewed data (#42) ([449877b](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/449877bba266241b388b0782f5ff035873966f0d))
+- **release:** Match change types the way git-cliff does (#37) ([307b926](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/307b9261a1590094f06d358f43c0d150580b6b66))
+- **release:** Read CHANGELOG.md once in release.sh tag (#38) ([d567344](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/d56734449a7d16b5cdac7aae82e4cd572218be98))
+- **agent:** Confine generated SQL and the request history (#43) ([b30ed63](https://github.com/Raylytics/louisville-open-data-expenditure-bot/commit/b30ed6320a701fa043ea328873a888caec00d21c))
+
+[1.1.1]: https://github.com/Raylytics/louisville-open-data-expenditure-bot/compare/v1.1.0...v1.1.1
+
 ## [1.1.0] - 2026-12-18
 
 ### Added
