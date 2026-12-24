@@ -59,9 +59,19 @@ def test_recent_rows_are_reused_and_stale_rows_are_not(tmp_path):
 
 
 def _git(cwd, *args, env=None):
+    """git in a throwaway repo, never signing: the developer's global
+    commit.gpgsign would otherwise ask their signer (1Password here) and fail
+    the test while it is locked (louisville-open-data-04q)."""
     import subprocess
 
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=env)
+    return subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
 
 
 def _commit_dated(repo, path, when):
